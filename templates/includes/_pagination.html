@@ -12,14 +12,14 @@
             {% if page_obj.has_previous %}
                 <li class="page-item">
                     <a class="page-link rounded-3 border-0 bg-light text-dark fw-semibold" 
-                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}page=1" 
+                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&{% endif %}{% endfor %}page=1" 
                        title="First Page">
                         <i class="fas fa-angles-left fs-2xs"></i> First
                     </a>
                 </li>
                 <li class="page-item">
                     <a class="page-link rounded-3 border-0 bg-light text-dark fw-semibold" 
-                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}page={{ page_obj.previous_page_number }}" 
+                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&{% endif %}{% endfor %}page={{ page_obj.previous_page_number }}" 
                        title="Previous Page">
                         <i class="fas fa-chevron-left fs-2xs"></i> Prev
                     </a>
@@ -39,14 +39,14 @@
             {% if page_obj.has_next %}
                 <li class="page-item">
                     <a class="page-link rounded-3 border-0 bg-light text-dark fw-semibold" 
-                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}page={{ page_obj.next_page_number }}" 
+                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&{% endif %}{% endfor %}page={{ page_obj.next_page_number }}" 
                        title="Next Page">
                         Next <i class="fas fa-chevron-right fs-2xs"></i>
                     </a>
                 </li>
                 <li class="page-item">
                     <a class="page-link rounded-3 border-0 bg-light text-dark fw-semibold" 
-                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}page={{ page_obj.paginator.num_pages }}" 
+                       href="?{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key|urlencode }}={{ value|urlencode }}&{% endif %}{% endfor %}page={{ page_obj.paginator.num_pages }}" 
                        title="Last Page">
                         Last <i class="fas fa-angles-right fs-2xs"></i>
                     </a>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mobile-shop-erp-v3.5.0';
+const CACHE_NAME = 'mobile-shop-erp-v3.5.1';
 
 const STATIC_ASSETS = [
     '/offline/',
@@ -79,9 +79,10 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // 2. Live Dynamic Autocomplete Searches (Bypasses Cache to Prevent Stale Empty Lists)
+    // 2. Live Dynamic Autocomplete & AJAX Searches (Bypasses Cache to Prevent Stale Empty Lists)
     const isLiveSearchQuery = 
         url.searchParams.has('q') || 
+        (request.headers.get('X-Requested-With') || '').toLowerCase() === 'xmlhttprequest' ||
         url.pathname.includes('/products/api/search/') ||
         url.pathname.includes('/purchases/suppliers/api/search/') ||
         url.pathname.includes('/grn/api/search/');

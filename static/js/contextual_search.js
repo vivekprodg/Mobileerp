@@ -586,24 +586,9 @@
     function initTableSearch(container = document) {
         if (!container) return;
 
-        const grnSearchInput = container.querySelector('#grnSearchInput');
-        const grnTableBody = container.querySelector('#grnTableBody');
-
-        if (grnSearchInput && grnTableBody && !grnSearchInput.dataset.tableSearchInitialized) {
-            grnSearchInput.dataset.tableSearchInitialized = 'true';
-            new TableRealtimeFilterEngine({
-                input: grnSearchInput,
-                clearBtn: container.querySelector('#clearGrnSearchBtn'),
-                tableBody: grnTableBody,
-                noResultsRow: container.querySelector('#noGrnMatchesRow'),
-                queryDisplaySpan: container.querySelector('#searchQueryTermText'),
-                counterBadge: container.querySelector('#grnCounterBadge'),
-                rowSelector: '.grn-data-row'
-            });
-        }
-
         const genericSearchInputs = container.querySelectorAll('[data-table-search-target]');
         genericSearchInputs.forEach(input => {
+            if (input.dataset.serverSearch === 'true') return;
             if (input.dataset.tableSearchInitialized) return;
             input.dataset.tableSearchInitialized = 'true';
 

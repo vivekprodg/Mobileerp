@@ -767,6 +767,21 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
     context_object_name = 'grns'
     paginate_by = 25
 
+    MONTH_NAME_MAP = {
+        'jan': 1, 'january': 1,
+        'feb': 2, 'february': 2,
+        'mar': 3, 'march': 3,
+        'apr': 4, 'april': 4,
+        'may': 5,
+        'jun': 6, 'june': 6,
+        'jul': 7, 'july': 7,
+        'aug': 8, 'august': 8,
+        'sep': 9, 'sept': 9, 'september': 9,
+        'oct': 10, 'october': 10,
+        'nov': 11, 'november': 11,
+        'dec': 12, 'december': 12,
+    }
+
     def get_queryset(self):
         qs = GoodsReceivedNote.objects.select_related('supplier', 'branch', 'received_by', 'purchase_order').annotate(
             net_amount_str=Cast('net_total_amount', CharField()),
@@ -784,29 +799,64 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
         start_date = self.request.GET.get('start_date', '').strip()
         end_date = self.request.GET.get('end_date', '').strip()
 
-        # Database-wide search spanning all 6 target columns
+        # Database-wide search spanning all 6 target columns & display formats
         if query:
-            tokens = [t.strip() for t in query.split() if t.strip()]
-            for token in tokens:
+            raw_tokens = [t.strip() for t in query.split() if t.strip()]
+            meaningful_tokens = [
+                t for t in raw_tokens
+                if t.strip('.,()').lower() not in {'rs', 'npr', 'bs', '&', '-', '/'}
+            ]
+            tokens_to_apply = meaningful_tokens if meaningful_tokens else raw_tokens
+
+            for raw_token in tokens_to_apply:
+                clean_token = raw_token.strip('(),')
+                clean_alpha = clean_token.strip('.').lower()
+
                 token_q = (
-                    Q(grn_number__icontains=token) |
-                    Q(supplier_bill_no__icontains=token) |
-                    Q(challan_no__icontains=token) |
-                    Q(supplier__company_name__icontains=token) |
-                    Q(supplier__code__icontains=token) |
-                    Q(bill_date_bs__icontains=token) |
-                    Q(fiscal_year__icontains=token) |
-                    Q(bill_date_str__icontains=token) |
-                    Q(net_amount_str__icontains=token) |
-                    Q(status__icontains=token)
+                    Q(grn_number__icontains=clean_token) |
+                    Q(supplier_bill_no__icontains=clean_token) |
+                    Q(challan_no__icontains=clean_token) |
+                    Q(supplier__company_name__icontains=clean_token) |
+                    Q(supplier__code__icontains=clean_token) |
+                    Q(supplier__contact_person__icontains=clean_token) |
+                    Q(supplier__phone_number__icontains=clean_token) |
+                    Q(bill_date_bs__icontains=clean_token) |
+                    Q(fiscal_year__icontains=clean_token) |
+                    Q(bill_date_str__icontains=clean_token) |
+                    Q(net_amount_str__icontains=clean_token) |
+                    Q(status__icontains=clean_token)
                 )
-                token_lower = token.lower()
-                if 'rec' in token_lower:
-                    token_q |= Q(status='RECEIVED')
-                if 'dra' in token_lower:
-                    token_q |= Q(status='DRAFT')
-                if 'canc' in token_lower:
-                    token_q |= Q(status='CANCELLED')
+
+                # Amount matching (strip currency prefixes & commas, e.g. Rs.101,700.00 -> 101700.00)
+                amt_clean = re.sub(r'^(?:rs\.?|npr)\s*', '', clean_token, flags=re.IGNORECASE).replace(',', '').strip()
+                if amt_clean and amt_clean != clean_token and any(ch.isdigit() for ch in amt_clean):
+                    token_q |= Q(net_amount_str__icontains=amt_clean)
+
+                # Normalized date matching for BS/AD separators (e.g. 2083/07/20 or 2083.07.20 -> 2083-07-20)
+                if any(sep in clean_token for sep in ['/', '.', '-']):
+                    norm_date = re.sub(r'[/.]', '-', clean_token).strip('-')
+                    if norm_date:
+                        token_q |= Q(bill_date_bs__icontains=norm_date) | Q(bill_date_str__icontains=norm_date)
+                        parts = norm_date.split('-')
+                        if len(parts) == 3 and all(p.isdigit() for p in parts):
+                            padded_date = f"{parts[0].zfill(4)}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
+                            token_q |= Q(bill_date_bs__icontains=padded_date) | Q(bill_date_str__icontains=padded_date)
+
+                # Formatted AD date matching (e.g. "Nov.", "Nov", "05,", "2026")
+                if clean_alpha in self.MONTH_NAME_MAP:
+                    token_q |= Q(bill_date__month=self.MONTH_NAME_MAP[clean_alpha])
+
+                if clean_token.isdigit():
+                    num_val = int(clean_token)
+                    if 1 <= num_val <= 31:
+                        token_q |= Q(bill_date__day=num_val)
+                    elif 1900 <= num_val <= 2100:
+                        token_q |= Q(bill_date__year=num_val)
+
+                # Human-readable status label matching
+                for status_code, status_label in GoodsReceivedNote.GRN_STATUS:
+                    if clean_alpha and (clean_alpha in status_code.lower() or clean_alpha in status_label.lower()):
+                        token_q |= Q(status=status_code)
 
                 qs = qs.filter(token_q)
 
@@ -828,26 +878,52 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
         return qs.order_by('-bill_date', '-created_at')
 
     def render_to_response(self, context, **response_kwargs):
-        # Support smooth AJAX responses for instant live search requests
+        # Support smooth AJAX responses for instant database-wide live search & pagination
         if self.request.headers.get('x-requested-with') == 'XMLHttpRequest' or self.request.GET.get('format') == 'json':
+            page_obj = context.get('page_obj')
+            paginator = context.get('paginator')
+            total_count = paginator.count if paginator else len(context['grns'])
+            showing_count = len(context['grns'])
+
             grns_data = []
             for grn in context['grns']:
+                net_amt = grn.net_total_amount or Decimal('0.00')
+                is_editable = bool(
+                    grn.status != 'CANCELLED' and not getattr(grn, 'is_fiscal_year_closed', False)
+                )
                 grns_data.append({
                     'id': grn.id,
                     'grn_number': grn.grn_number,
                     'supplier_name': grn.supplier.company_name if grn.supplier else '',
-                    'supplier_bill_no': grn.supplier_bill_no,
+                    'supplier_bill_no': grn.supplier_bill_no or '',
                     'challan_no': grn.challan_no or '',
                     'bill_date': grn.bill_date.strftime('%b. %d, %Y') if grn.bill_date else '',
                     'bill_date_bs': grn.bill_date_bs or '',
                     'status': grn.status,
                     'status_display': grn.get_status_display(),
-                    'net_total_amount': float(grn.net_total_amount),
+                    'net_total_amount': float(net_amt),
+                    'net_total_amount_formatted': f"{net_amt:,.2f}",
                     'detail_url': reverse('purchases:grn_detail', kwargs={'pk': grn.pk}),
+                    'edit_url': reverse('purchases:grn_edit', kwargs={'pk': grn.pk}),
+                    'is_editable': is_editable,
                 })
+
             return JsonResponse({
                 'status': 'success',
-                'count': context['page_obj'].paginator.count if context.get('is_paginated') else len(context['grns']),
+                'query': self.request.GET.get('q', '').strip(),
+                'count': total_count,
+                'total_count': total_count,
+                'showing_count': showing_count,
+                'pagination': {
+                    'is_paginated': bool(context.get('is_paginated', False)),
+                    'current_page': page_obj.number if page_obj else 1,
+                    'num_pages': paginator.num_pages if paginator else 1,
+                    'total_count': total_count,
+                    'has_previous': page_obj.has_previous() if page_obj else False,
+                    'has_next': page_obj.has_next() if page_obj else False,
+                    'previous_page_number': page_obj.previous_page_number() if (page_obj and page_obj.has_previous()) else None,
+                    'next_page_number': page_obj.next_page_number() if (page_obj and page_obj.has_next()) else None,
+                },
                 'results': grns_data
             })
         return super().render_to_response(context, **response_kwargs)
