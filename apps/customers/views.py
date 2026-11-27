@@ -1,24 +1,7 @@
-"""
-Customer Management, Directory & Credit (Udhaari) Ledger Views.
-
-Capabilities:
-1. Customer Directory: Search and filter by name, phone number, PAN, customer type, or debt status.
-2. Customer Profile & Sub-Ledger: Detailed breakdown of purchase history and Udhaari movements.
-   - Provides active Nepali Fiscal Year in context to seamlessly link to Party Confirmation Statements.
-3. Customer Udhaari Payment Processing:
-   - Row-level lock (`select_for_update`) on Customer within an atomic transaction.
-   - Sub-ledger entry creation prior to balance adjustment.
-   - Synchronous, unswallowed double-entry GL receipt voucher posting.
-   - Balance cache recalculation strictly from ledger entries upon posting success.
-4. Unified Customer Search API (CustomerSearchAPIView):
-   - Zero-Query Instant Population: When `q` is empty, immediately returns the top active customers and debtors.
-   - Progressive Character Matching: Real-time partial matching across Name, Mobile number, PAN, Alternate Phone, and Email (v -> vi -> viv).
-   - High-Visibility Badges: Displays outstanding debt balance, PAN status, and customer category.
-   - Full compatibility with both POS auto-complete dropdowns and standard contextual search.
-"""
-
+import json
+import re
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import render, redirect, get_object_or_404
@@ -37,20 +20,11 @@ from apps.accounting.models import AccountingFiscalYear
 
 logger = logging.getLogger(__name__)
 
-# =============================================================================
-# GENERAL LEDGER DISPATCHER BRIDGE (DEFENSIVE COMPATIBILITY)
-# =============================================================================
 try:
     import apps.accounting.services.auto_posting as auto_posting_mod
 
     if not hasattr(auto_posting_mod, 'post_customer_repayment_journal'):
         def _post_customer_repayment_journal(customer, amount, payment_mode, reference=None, user=None, branch=None, **kwargs):
-            """
-            Fallback double-entry poster for customer debt repayment:
-            - Dr: Cash in Hand (if CASH) or Bank & Digital Wallets
-            - Cr: Accounts Receivable (Debtors Control Account)
-            Does not swallow errors; propagates exceptions to enforce atomic integrity.
-            """
             from apps.accounting.models import JournalEntry
             from apps.accounting.services.auto_posting import JournalEngine, AutoPostingService
             from apps.branches.models import Branch
@@ -115,9 +89,7 @@ try:
 except Exception:
     pass
 
-# =============================================================================
-# CUSTOMER DIRECTORY & CRUD VIEWS
-# =============================================================================
+
 class CustomerListView(LoginRequiredMixin, ListView):
     model = Customer
     template_name = 'customers/customer_list.html'
@@ -150,6 +122,7 @@ class CustomerListView(LoginRequiredMixin, ListView):
         context['total_page_debt'] = total_page_debt
         return context
 
+
 class CustomerDetailView(LoginRequiredMixin, DetailView):
     model = Customer
     template_name = 'customers/customer_detail.html'
@@ -160,7 +133,6 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
         context['ledger_entries'] = self.object.credit_ledger_entries.select_related('branch', 'recorded_by')[:50]
         context['payment_form'] = CustomerPaymentForm()
 
-        # Resolve active Nepali Fiscal Year for statement link
         today = timezone.now().date()
         try:
             bs_y, bs_m, _ = NepaliCalendar.ad_to_bs(today)
@@ -171,6 +143,7 @@ class CustomerDetailView(LoginRequiredMixin, DetailView):
 
         context['active_fiscal_year'] = current_fy
         return context
+
 
 class CustomerCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
     model = Customer
@@ -194,6 +167,7 @@ class CustomerCreateView(LoginRequiredMixin, UserPassesTestMixin, CreateView):
         )
         messages.success(self.request, f"Customer '{self.object.name}' created successfully.")
         return response
+
 
 class CustomerUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
     model = Customer
@@ -219,6 +193,7 @@ class CustomerUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
         )
         messages.success(self.request, f"Customer '{self.object.name}' updated successfully.")
         return response
+
 
 class CustomerUdhaariPaymentView(LoginRequiredMixin, UserPassesTestMixin, View):
     def test_func(self):
@@ -308,24 +283,135 @@ class CustomerUdhaariPaymentView(LoginRequiredMixin, UserPassesTestMixin, View):
             messages.error(request, "Invalid payment submission. Please verify the amount.")
             return redirect('customers:customer_detail', pk=pk)
 
-# =============================================================================
-# 4. UNIFIED ZERO-QUERY & REAL-TIME AUTOCOMPLETE CUSTOMER SEARCH API
-# =============================================================================
-class CustomerSearchAPIView(LoginRequiredMixin, View):
-    """
-    Unified High-Performance Customer Search & Autocomplete API.
-    
-    Capabilities:
-    1. Zero-Query Instant Population:
-       - When `q` is empty, immediately returns up to 15-20 active customers,
-         prioritizing customers with outstanding debt (Udhaari) followed by recently active patrons.
-    2. Progressive Letter Matching (v -> vi -> viv):
-       - Matches partial strings across Name, Mobile Phone, Alternate Phone, and Tax PAN.
-    3. Comprehensive Response Envelope:
-       - Supplies title, subtitle, badges (Due amount, PAN, Tier), and extra_data dictionary
-         for complete auto-fill compatibility with the POS billing counter.
-    """
 
+class CustomerQuickCreateAPIView(LoginRequiredMixin, View):
+    def post(self, request, *args, **kwargs):
+        data = request.POST
+        if not data and request.content_type == 'application/json':
+            try:
+                data = json.loads(request.body.decode('utf-8'))
+            except Exception:
+                data = {}
+
+        name = str(data.get('name') or '').strip()
+        phone_number = str(data.get('phone_number') or data.get('phone') or '').strip()
+        raw_pan = str(data.get('pan_number') or data.get('pan') or '').strip()
+        address = str(data.get('address') or '').strip()
+        raw_type = str(data.get('customer_type') or 'RETAIL').upper().strip()
+        raw_credit_limit = data.get('credit_limit', '0.00')
+
+        if not name:
+            return JsonResponse(
+                {'status': 'error', 'message': 'Customer Name is required.'},
+                status=400
+            )
+
+        if not phone_number:
+            return JsonResponse(
+                {'status': 'error', 'message': 'Mobile Number is required.'},
+                status=400
+            )
+
+        if Customer.objects.filter(phone_number__iexact=phone_number).exists():
+            return JsonResponse(
+                {'status': 'error', 'message': f"A customer with mobile number '{phone_number}' is already registered."},
+                status=400
+            )
+
+        pan_number = ''
+        if raw_pan:
+            clean_pan = re.sub(r'\D', '', raw_pan)
+            if len(clean_pan) != 9:
+                return JsonResponse(
+                    {'status': 'error', 'message': 'PAN Number must contain exactly 9 numeric digits.'},
+                    status=400
+                )
+            if hasattr(Customer, 'pan_number') and Customer.objects.filter(pan_number=clean_pan).exists():
+                return JsonResponse(
+                    {'status': 'error', 'message': f"A customer with PAN '{clean_pan}' is already registered."},
+                    status=400
+                )
+            pan_number = clean_pan
+
+        valid_types = {choice[0] for choice in getattr(Customer, 'CUSTOMER_TYPE_CHOICES', [('RETAIL', 'Retail'), ('WHOLESALE', 'Wholesale'), ('VIP', 'VIP')])}
+        customer_type = raw_type if raw_type in valid_types else 'RETAIL'
+
+        try:
+            credit_limit = Decimal(str(raw_credit_limit or '0.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        except (InvalidOperation, ValueError, TypeError):
+            credit_limit = Decimal('0.00')
+
+        if credit_limit < Decimal('0.00'):
+            credit_limit = Decimal('0.00')
+
+        active_branch = getattr(request, 'active_branch', None)
+
+        try:
+            with transaction.atomic():
+                create_kwargs = {
+                    'name': name,
+                    'phone_number': phone_number,
+                    'customer_type': customer_type,
+                    'credit_limit': credit_limit,
+                    'is_active': True,
+                }
+                model_fields = {f.name for f in Customer._meta.get_fields()}
+                if 'pan_number' in model_fields and pan_number:
+                    create_kwargs['pan_number'] = pan_number
+                if 'address' in model_fields and address:
+                    create_kwargs['address'] = address
+                if 'preferred_branch' in model_fields and active_branch:
+                    create_kwargs['preferred_branch'] = active_branch
+
+                customer = Customer.objects.create(**create_kwargs)
+
+                AuditLog.objects.create(
+                    user=request.user,
+                    branch=active_branch,
+                    action_type='CREATE',
+                    module='CustomerQuickCreate',
+                    object_repr=str(customer),
+                    ip_address=request.META.get('REMOTE_ADDR'),
+                    details={
+                        'name': customer.name,
+                        'phone_number': customer.phone_number,
+                        'pan_number': pan_number,
+                        'customer_type': customer.customer_type,
+                        'credit_limit': str(credit_limit),
+                    }
+                )
+
+            credit_bal = getattr(customer, 'current_credit_balance', Decimal('0.00')) or Decimal('0.00')
+            customer_payload = {
+                'id': customer.id,
+                'name': customer.name,
+                'phone': customer.phone_number,
+                'phone_number': customer.phone_number,
+                'pan': getattr(customer, 'pan_number', '') or '',
+                'pan_number': getattr(customer, 'pan_number', '') or '',
+                'address': getattr(customer, 'address', '') or '',
+                'customer_type': customer.customer_type,
+                'credit_limit': str(customer.credit_limit or Decimal('0.00')),
+                'credit_balance': str(credit_bal),
+            }
+
+            return JsonResponse({
+                'status': 'success',
+                'id': customer.id,
+                'name': customer.name,
+                'phone_number': customer.phone_number,
+                'pan_number': getattr(customer, 'pan_number', '') or '',
+                'credit_balance': str(credit_bal),
+                'customer': customer_payload,
+                'message': f"Customer '{customer.name}' created and selected."
+            }, status=201)
+
+        except Exception as err:
+            logger.error(f"[CustomerQuickCreateAPIView Error]: {err}", exc_info=True)
+            return JsonResponse({'status': 'error', 'message': str(err)}, status=500)
+
+
+class CustomerSearchAPIView(LoginRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         q = request.GET.get('q', '').strip()
         customer_type = request.GET.get('type', '').strip()
@@ -344,7 +430,6 @@ class CustomerSearchAPIView(LoginRequiredMixin, View):
         if has_debt in ['1', 'true', 'True']:
             qs = qs.filter(current_credit_balance__gt=Decimal('0.00'))
 
-        # 1. Progressive Letter Matching (v -> vi -> viv)
         if q:
             cust_filter = (
                 Q(name__icontains=q) |
@@ -358,8 +443,6 @@ class CustomerSearchAPIView(LoginRequiredMixin, View):
                 cust_filter |= Q(email__icontains=q)
 
             qs = qs.filter(cust_filter).order_by('-current_credit_balance', 'name')[:limit]
-
-        # 2. Zero-Query Instant Population (Returns Top Debtors & Recent Patrons)
         else:
             qs = qs.order_by('-current_credit_balance', '-updated_at', 'name')[:limit]
 

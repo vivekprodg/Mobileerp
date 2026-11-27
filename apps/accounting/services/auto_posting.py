@@ -27,11 +27,13 @@ Core Architectural Features & VAT Audit Linkage:
    - Debit: Merchandise Inventory Asset (Account 1310 at Landed Cost = Pre-VAT Base + All 5 Overheads:
      Freight, Customs Duty, Handling & Unloading, Transit Insurance, and Other Overheads).
    - Debit: Dedicated 13% Input VAT (Account 1410 for Input VAT claimable on supplier tax bill).
-   - Credit: Cash/Bank/Wallet for spot cash payments made to merchandise supplier upon delivery.
+   - Credit: Cash (1110) / Bank (1120 for Cheque or Bank Transfer) / Wallet for spot payments made to merchandise supplier upon delivery.
    - Credit: Accounts Payable (Account 2110) strictly for the merchandise supplier's remaining debt (Net Invoice - Paid).
    - Credit: Cash in Hand (1110) or Freight/Logistics Clearing (2160) for the 5-tier shipping overheads.
      Strictly isolates third-party logistics overheads from the merchandise supplier's debt ledger.
    - Enforces absolute mathematical equality: Sum(Debits) == Sum(Credits) with penny rounding reconciliation.
+   - Supports non-destructive GRN edit re-synchronization (`resync_grn_receipt` / `force_repost=True`)
+     by unwinding prior posted balances, marking superseded entries CANCELLED, and reposting cleanly.
 
 3. Three-Way Sales Tax Split & Trade-In Clearing Alignment:
    - Dr: Genuine Monetary Payment Modes (Cash, FonePay, eSewa, Khalti, Card, Bank) for paid collections.
@@ -90,6 +92,7 @@ from apps.customers.models import Customer, CustomerUdhaariLedger
 from apps.branches.models import Branch, BranchDocumentSequence
 from apps.core.nepali_calendar import NepaliCalendar
 from apps.core.utils.nepali_date_converter import parse_bs_date_components
+
 
 # =============================================================================
 # 1. CORE DOUBLE-ENTRY JOURNAL ENGINE
@@ -296,6 +299,7 @@ class JournalEngine:
 
         return journal_entry
 
+
 # =============================================================================
 # 2. AUTOMATIC POSTING DISPATCHER SERVICE
 # =============================================================================
@@ -399,7 +403,7 @@ class AutoPostingService:
             return cls.get_or_create_control_account(
                 branch, 'CARD_CLEARING', '1160', 'POS Card Settlement Clearing', 'ASSET', 'DEBIT'
             )
-        elif mode in ['BANK', 'BANK_TRANSFER', 'CHEQUE', 'CONNECT_IPS', 'CONNECTIPS', 'IBFT', 'WIRE', 'DIRECT_TRANSFER']:
+        elif mode in ['BANK', 'BANK_TRANSFER', 'CHEQUE', 'CHECK', 'CONNECT_IPS', 'CONNECTIPS', 'IBFT', 'WIRE', 'DIRECT_TRANSFER']:
             return cls.get_or_create_control_account(
                 branch, 'BANK', '1120', 'Primary Bank Current Account', 'ASSET', 'DEBIT'
             )
@@ -720,8 +724,75 @@ class AutoPostingService:
         )
 
     # =========================================================================
-    # 2. INWARD GRN PROCUREMENT POSTING (ALL 5 OVERHEADS & ISOLATED AP DEBT)
+    # 2. INWARD GRN PROCUREMENT POSTING (CASH/CHEQUE SYNC & SAFE EDIT RESYNC)
     # =========================================================================
+    @classmethod
+    @transaction.atomic
+    def resync_grn_receipt(cls, grn: GoodsReceivedNote, user=None, **kwargs) -> Optional[JournalEntry]:
+        """
+        Non-destructively re-synchronizes General Ledger postings for an existing RECEIVED GRN
+        when edited (e.g., resetting Spot Paid to 0.00, switching Cash <-> Pay By Cheque,
+        modifying supplier, bill date, quantities, models, discounts, or overheads):
+        1. Validates the target bill date against closed fiscal years BEFORE modifying any ledger balances.
+        2. Unwinds Account.current_balance for every line of prior POSTED journal entry/entries for this GRN.
+        3. Marks prior POSTED journal entry/entries as CANCELLED with an audit tag (zero row deletion).
+        4. Reposts a fresh, balanced JournalEntry reflecting the updated GRN values and payment mode.
+        """
+        branch = grn.branch
+        raw_date_ad = grn.bill_date or timezone.now().date()
+        date_ad = raw_date_ad.date() if isinstance(raw_date_ad, datetime) else raw_date_ad
+
+        bs_y, bs_m, _ = NepaliCalendar.ad_to_bs(date_ad)
+        fy_name = grn.fiscal_year or NepaliCalendar.get_fiscal_year(bs_y, bs_m)
+        locked_fy = AccountingFiscalYear.objects.filter(name=fy_name, is_closed=True).first()
+        if locked_fy:
+            active_open_fy = AccountingFiscalYear.objects.filter(is_closed=False).order_by('-start_date_ad').first()
+            open_name = active_open_fy.name if active_open_fy else "the active fiscal year (2083/84)"
+            raise ValidationError(
+                f"GL Re-Sync Rejected: GRN {grn.grn_number} is dated {date_ad} (FY {fy_name}), "
+                f"which is audited and closed. Only bills within {open_name} are permitted."
+            )
+
+        source_id = str(grn.id)
+        existing_jes = JournalEntry.objects.select_for_update().filter(
+            Q(source_module__in=['PURCHASE', 'PURCHASE_GRN'], source_id=source_id, status='POSTED') |
+            Q(voucher_type='PURCHASE', reference_document=grn.grn_number, status='POSTED')
+        )
+
+        acc_fields = {f.name for f in Account._meta.get_fields()}
+        acc_update_fields = ['current_balance']
+        if 'updated_at' in acc_fields:
+            acc_update_fields.append('updated_at')
+
+        for orig_je in existing_jes:
+            for j_item in orig_je.items.select_related('account', 'account__group'):
+                locked_acc = Account.objects.select_for_update().get(pk=j_item.account_id)
+                is_debit = getattr(locked_acc, 'is_debit_nature', None)
+                if is_debit is None:
+                    is_debit = (getattr(locked_acc.group, 'nature', 'DEBIT') == 'DEBIT')
+
+                cur_bal = locked_acc.current_balance or Decimal('0.00')
+                dr = j_item.debit_amount or Decimal('0.00')
+                cr = j_item.credit_amount or Decimal('0.00')
+
+                if is_debit:
+                    locked_acc.current_balance = cur_bal - dr + cr
+                else:
+                    locked_acc.current_balance = cur_bal - cr + dr
+
+                locked_acc.save(update_fields=acc_update_fields)
+
+            orig_je.status = 'CANCELLED'
+            orig_je.narration = f"[SUPERSEDED ON GRN EDIT {timezone.now().strftime('%Y-%m-%d %H:%M')}] {orig_je.narration}"
+            orig_je.save(update_fields=['status', 'narration', 'updated_at'])
+
+        if grn.status == 'CANCELLED':
+            return None
+
+        repost_kwargs = dict(kwargs)
+        repost_kwargs['force_repost'] = False
+        return cls.post_grn_receipt(grn=grn, user=user, **repost_kwargs)
+
     @classmethod
     @transaction.atomic
     def post_grn_receipt(cls, grn: GoodsReceivedNote, user=None, **kwargs) -> Optional[JournalEntry]:
@@ -731,12 +802,16 @@ class AutoPostingService:
            Freight, Customs Duty, Handling & Unloading, Transit Insurance, and Other Overheads).
         2. Debit: Dedicated 13% Input VAT (1410) for tax claimable on supplier tax bill,
            explicitly linked with supplier, PAN, GRN number, and bill reference.
-        3. Credit: Cash/Bank/Wallet for spot cash payments made to merchandise supplier upon delivery.
+        3. Credit: Cash (1110) / Bank (1120 for Pay By Cheque or Bank Transfer) / Wallet for spot
+           payments made to merchandise supplier upon delivery.
         4. Credit: Accounts Payable (2110) strictly for the merchandise supplier's remaining debt (Net Invoice - Paid).
         5. Credit: Cash in Hand (1110) or Freight/Logistics Clearing (2160) for the 5-tier shipping overheads.
            Strictly isolates third-party logistics overheads from the merchandise supplier's debt ledger.
         6. Enforces exact mathematical double-entry equality: Sum(Debits) == Sum(Credits).
         """
+        if kwargs.get('force_repost'):
+            return cls.resync_grn_receipt(grn=grn, user=user, **kwargs)
+
         source_module = 'PURCHASE_GRN'
         source_id = str(grn.id)
 
@@ -833,7 +908,7 @@ class AutoPostingService:
             })
 
         # -------------------------------------------------------------
-        # 3. CREDIT: Merchandise Supplier Settlement (Strictly Merchandise Net + VAT)
+        # 3. CREDIT: Merchandise Supplier Settlement (Cash vs Pay By Cheque & AP)
         # -------------------------------------------------------------
         net_supplier_invoice = (
             grn.net_total_amount or (pre_tax_base + input_vat)
@@ -842,16 +917,55 @@ class AutoPostingService:
         paid = (grn.paid_amount or Decimal('0.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         effective_paid = min(paid, net_supplier_invoice)
 
-        # Spot cash/bank payment disbursed to merchandise supplier
+        # Spot cash/bank/cheque payment disbursed to merchandise supplier
         if effective_paid > Decimal('0.00'):
-            payment_mode = getattr(grn, 'preferred_payment_method', None) or getattr(grn, 'payment_mode', 'CASH') or 'CASH'
+            payment_mode = (
+                kwargs.get('payment_mode')
+                or getattr(grn, 'payment_mode', None)
+                or getattr(grn, 'preferred_payment_method', None)
+            )
+            cheque_no = str(kwargs.get('cheque_no') or getattr(grn, 'cheque_no', None) or '').strip()
+            cheque_date = kwargs.get('cheque_date') or getattr(grn, 'cheque_date', None)
+
+            # Fallback to linked SupplierUdhaariLedger PAYMENT row if mode wasn't passed transiently
+            if not payment_mode and grn.supplier_id:
+                linked_pmt = SupplierUdhaariLedger.objects.filter(
+                    supplier_id=grn.supplier_id,
+                    transaction_type='PAYMENT',
+                    reference_number=f"PMT-{grn.grn_number}"
+                ).order_by('-id').first()
+                if not linked_pmt:
+                    linked_pmt = SupplierUdhaariLedger.objects.filter(
+                        supplier_id=grn.supplier_id,
+                        transaction_type='PAYMENT',
+                        remarks__icontains=grn.grn_number
+                    ).order_by('-id').first()
+                if linked_pmt and linked_pmt.payment_mode:
+                    payment_mode = linked_pmt.payment_mode
+                    if not cheque_no and linked_pmt.payment_mode == 'CHEQUE' and linked_pmt.reference_number and not linked_pmt.reference_number.startswith('PMT-'):
+                        cheque_no = linked_pmt.reference_number
+                    if not cheque_date and linked_pmt.cheque_date:
+                        cheque_date = linked_pmt.cheque_date
+
+            payment_mode = payment_mode or 'CASH'
             spot_acc = cls.resolve_payment_account(branch, payment_mode, for_party='SUPPLIER')
+
+            cheque_meta = ""
+            if str(payment_mode).upper().strip() in ['CHEQUE', 'CHECK']:
+                meta_parts = []
+                if cheque_no:
+                    meta_parts.append(f"Cheque: {cheque_no}")
+                if cheque_date:
+                    meta_parts.append(f"Date: {cheque_date}")
+                if meta_parts:
+                    cheque_meta = f" ({', '.join(meta_parts)})"
+
             lines.append({
                 'account': spot_acc,
                 'debit': Decimal('0.00'),
                 'credit': effective_paid,
                 'supplier': grn.supplier,
-                'narration': f"Spot payment disbursed to {grn.supplier.company_name} on GRN {grn.grn_number} via {payment_mode}"
+                'narration': f"Spot payment disbursed to {grn.supplier.company_name} on GRN {grn.grn_number} via {payment_mode}{cheque_meta}"
             })
 
         # Remaining due owed strictly to the merchandise supplier (matches grn.due_amount and SupplierUdhaariLedger)
@@ -1817,12 +1931,14 @@ class AutoPostingService:
                     matched_item.save(update_fields=['line_narration'])
                 items.remove(matched_item)
 
+
 # =============================================================================
 # MODULE-LEVEL CONVENIENCE BRIDGES (ZERO-IMPORT FAILURE GUARANTEE)
 # =============================================================================
 post_sales_estimate = AutoPostingService.post_sales_estimate
 post_grn_receipt = AutoPostingService.post_grn_receipt
 post_grn_journal = AutoPostingService.post_grn_receipt
+resync_grn_receipt = AutoPostingService.resync_grn_receipt
 post_customer_payment = AutoPostingService.post_customer_payment
 post_customer_repayment_journal = AutoPostingService.post_customer_payment
 post_supplier_payment = AutoPostingService.post_supplier_payment

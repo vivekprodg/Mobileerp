@@ -1,6 +1,7 @@
 from django.urls import path
 from apps.purchases.views import (
     SupplierSearchAPIView,
+    SupplierQuickCreateAPIView,
     GRNSearchAPIView,
     SupplierListView,
     SupplierDetailView,
@@ -25,8 +26,9 @@ from apps.purchases.views import (
 app_name = 'purchases'
 
 urlpatterns = [
-    # Search & Autocomplete Endpoints
+    # Search & Quick-Create API Endpoints
     path('suppliers/api/search/', SupplierSearchAPIView.as_view(), name='supplier_search_api'),
+    path('suppliers/api/quick-create/', SupplierQuickCreateAPIView.as_view(), name='supplier_quick_create_api'),
     path('grn/api/search/', GRNSearchAPIView.as_view(), name='grn_search_api'),
     path('grn/search/', GRNSearchAPIView.as_view(), name='grn_search'),
 

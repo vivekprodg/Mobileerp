@@ -18,6 +18,7 @@ from apps.core.nepali_calendar import NepaliCalendar
 from apps.core.utils.nepali_date_converter import parse_bs_date_components
 from apps.accounting.models import AccountingFiscalYear
 
+
 # ==============================================================================
 # 1. SUPPLIER FORM
 # ==============================================================================
@@ -122,7 +123,7 @@ class SupplierForm(forms.ModelForm):
         val = self.cleaned_data.get('phone_number', '').strip()
         if not val:
             raise forms.ValidationError(_("Primary mobile / phone number is strictly mandatory."))
-        
+
         qs = Supplier.objects.filter(phone_number__iexact=val)
         if self.instance and self.instance.pk:
             qs = qs.exclude(pk=self.instance.pk)
@@ -169,6 +170,7 @@ class SupplierForm(forms.ModelForm):
                 raise forms.ValidationError(_("Uploaded document exceeds maximum 15MB size limit."))
         return file_obj
 
+
 # ==============================================================================
 # 2. PURCHASE ORDER (PO) HEADER & LINE ITEM FORMSET
 # ==============================================================================
@@ -205,7 +207,7 @@ class PurchaseOrderForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['supplier'].queryset = Supplier.objects.filter(is_active=True).order_by('company_name')
-        
+
         self.fields['supplier'].required = True
         self.fields['order_date'].required = True
         self.fields['order_date_bs'].required = False
@@ -292,6 +294,7 @@ class PurchaseOrderForm(forms.ModelForm):
 
         return cleaned_data
 
+
 class PurchaseOrderItemForm(forms.ModelForm):
     VAT_RATE_CHOICES = [
         ('13.00', '13%'),
@@ -367,6 +370,7 @@ class PurchaseOrderItemForm(forms.ModelForm):
 
         return Decimal('13.00') if dec_val > Decimal('0.00') else Decimal('0.00')
 
+
 PurchaseOrderItemFormSet = inlineformset_factory(
     PurchaseOrder,
     PurchaseOrderItem,
@@ -375,10 +379,27 @@ PurchaseOrderItemFormSet = inlineformset_factory(
     can_delete=True
 )
 
+
 # ==============================================================================
 # 3. GOODS RECEIVED NOTE (GRN) HEADER FORM
 # ==============================================================================
 class GoodsReceivedNoteForm(forms.ModelForm):
+    # Optional non-model cheque settlement fields for clean HISAAV payment panel
+    pay_by_cheque = forms.BooleanField(
+        required=False,
+        initial=False,
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'})
+    )
+    cheque_no = forms.CharField(
+        required=False,
+        max_length=100,
+        widget=forms.TextInput(attrs={'class': 'form-control font-monospace', 'placeholder': 'Cheque #'})
+    )
+    cheque_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(attrs={'class': 'form-control font-monospace', 'type': 'date'})
+    )
+
     class Meta:
         model = GoodsReceivedNote
         fields = [
@@ -453,7 +474,8 @@ class GoodsReceivedNoteForm(forms.ModelForm):
             'distributor_mdms_certified', 'mdms_tax_invoice_ref',
             'extra_freight_charge', 'customs_import_charge', 'other_handling_charge',
             'insurance_charge', 'other_overheads_charge',
-            'paid_amount', 'warranty_provider', 'warranty_months',
+            'paid_amount', 'pay_by_cheque', 'cheque_no', 'cheque_date',
+            'warranty_provider', 'warranty_months',
             'authorized_service_center', 'consignment_narration', 'receiving_notes',
             'internal_notes', 'remarks'
         ]
@@ -498,6 +520,36 @@ class GoodsReceivedNoteForm(forms.ModelForm):
             return Decimal('0.00')
         return val
 
+    def clean_paid_amount(self):
+        val = self.cleaned_data.get('paid_amount')
+        if val is None or val < Decimal('0.00'):
+            return Decimal('0.00')
+        return val
+
+    def clean_extra_freight_charge(self):
+        val = self.cleaned_data.get('extra_freight_charge')
+        return val if (val is not None and val >= Decimal('0.00')) else Decimal('0.00')
+
+    def clean_customs_import_charge(self):
+        val = self.cleaned_data.get('customs_import_charge')
+        return val if (val is not None and val >= Decimal('0.00')) else Decimal('0.00')
+
+    def clean_other_handling_charge(self):
+        val = self.cleaned_data.get('other_handling_charge')
+        return val if (val is not None and val >= Decimal('0.00')) else Decimal('0.00')
+
+    def clean_insurance_charge(self):
+        val = self.cleaned_data.get('insurance_charge')
+        return val if (val is not None and val >= Decimal('0.00')) else Decimal('0.00')
+
+    def clean_other_overheads_charge(self):
+        val = self.cleaned_data.get('other_overheads_charge')
+        return val if (val is not None and val >= Decimal('0.00')) else Decimal('0.00')
+
+    def clean_warranty_months(self):
+        val = self.cleaned_data.get('warranty_months')
+        return val if (val is not None and val >= 0) else 12
+
     def clean(self):
         cleaned_data = super().clean()
         bill_date = cleaned_data.get('bill_date')
@@ -513,12 +565,21 @@ class GoodsReceivedNoteForm(forms.ModelForm):
         target_fiscal_year = None
 
         # =====================================================================
-        # DATE SYNCHRONIZATION LOGIC (PRIORITIZES EXPLICIT AD OR EXPLICIT BS SELECTION)
-        # Prevents default/stale hidden bill_date_bs from overriding the user's chosen bill_date!
+        # TWO-WAY DATE SYNCHRONIZATION LOGIC (BS <-> AD)
         # =====================================================================
+        bs_changed_on_edit = bool(
+            self.instance.pk and
+            bill_date_bs and
+            bill_date_bs != (self.instance.bill_date_bs or '').strip()
+        )
+        ad_changed_on_edit = bool(
+            self.instance.pk and
+            bill_date and
+            bill_date != self.instance.bill_date
+        )
 
-        # Case 1: Existing record being edited and Bikram Sambat date was explicitly modified
-        if self.instance.pk and self.instance.bill_date_bs and bill_date_bs and bill_date_bs != self.instance.bill_date_bs:
+        # Case 1: Editing an existing GRN and BS date was changed (without conflicting AD change, or BS takes priority)
+        if bs_changed_on_edit and not ad_changed_on_edit:
             try:
                 bs_y, bs_m, bs_d = parse_bs_date_components(bill_date_bs)
                 target_date_ad = NepaliCalendar.bs_to_ad(bs_y, bs_m, bs_d)
@@ -534,7 +595,24 @@ class GoodsReceivedNoteForm(forms.ModelForm):
                 self.add_error('bill_date_bs', _("Could not convert Nepali date to Gregorian calendar."))
                 return cleaned_data
 
-        # Case 2: User explicitly selected or supplied bill_date (AD) - Primary UI date picker
+        # Case 2: New bill where user typed/changed bill_date_bs directly, or edited bill where AD changed
+        elif bill_date_bs and not bill_date:
+            try:
+                bs_y, bs_m, bs_d = parse_bs_date_components(bill_date_bs)
+                target_date_ad = NepaliCalendar.bs_to_ad(bs_y, bs_m, bs_d)
+                target_date_bs = f"{bs_y:04d}-{bs_m:02d}-{bs_d:02d}"
+                target_fiscal_year = NepaliCalendar.get_fiscal_year(bs_y, bs_m)
+
+                cleaned_data['bill_date'] = target_date_ad
+                cleaned_data['bill_date_bs'] = target_date_bs
+            except ValueError as ve:
+                self.add_error('bill_date_bs', _(f"Invalid Bikram Sambat date: {ve}"))
+                return cleaned_data
+            except Exception:
+                self.add_error('bill_date_bs', _("Could not convert Nepali date to Gregorian calendar."))
+                return cleaned_data
+
+        # Case 3: Both provided (kept synced by UI) or AD date provided -> convert/verify AD <-> BS
         elif bill_date:
             try:
                 ad_date = bill_date.date() if isinstance(bill_date, datetime) else bill_date
@@ -549,23 +627,6 @@ class GoodsReceivedNoteForm(forms.ModelForm):
                 self.add_error('bill_date', _("Could not convert Gregorian date to Nepali calendar."))
                 return cleaned_data
 
-        # Case 3: Only bill_date_bs was supplied (e.g. non-calendar manual input without bill_date)
-        elif bill_date_bs:
-            try:
-                bs_y, bs_m, bs_d = parse_bs_date_components(bill_date_bs)
-                target_date_ad = NepaliCalendar.bs_to_ad(bs_y, bs_m, bs_d)
-                target_date_bs = f"{bs_y:04d}-{bs_m:02d}-{bs_d:02d}"
-                target_fiscal_year = NepaliCalendar.get_fiscal_year(bs_y, bs_m)
-
-                cleaned_data['bill_date'] = target_date_ad
-                cleaned_data['bill_date_bs'] = target_date_bs
-            except ValueError as ve:
-                self.add_error('bill_date_bs', _(f"Invalid Bikram Sambat date: {ve}"))
-                return cleaned_data
-            except Exception:
-                self.add_error('bill_date_bs', _("Could not convert Nepali date to Gregorian calendar."))
-                return cleaned_data
-
         elif not self.is_draft:
             self.add_error('bill_date', _("Bill date is mandatory."))
             return cleaned_data
@@ -576,7 +637,7 @@ class GoodsReceivedNoteForm(forms.ModelForm):
             cleaned_data['bill_date_bs'] = NepaliCalendar.format_bs(bs_y, bs_m, bs_d, lang='en')
 
         # =====================================================================
-        # CHALLAN DATE SYNCHRONIZATION
+        # OPTIONAL CHALLAN DATE SYNCHRONIZATION (SAFE FALLBACK)
         # =====================================================================
         if self.instance.pk and self.instance.challan_date_bs and challan_date_bs and challan_date_bs != self.instance.challan_date_bs:
             try:
@@ -621,6 +682,10 @@ class GoodsReceivedNoteForm(forms.ModelForm):
         b_type = cleaned_data.get('bill_discount_type')
         b_input = cleaned_data.get('bill_discount_input_value') or Decimal('0.00')
 
+        if b_input > Decimal('0.00') and b_type in ('NONE', '', None):
+            cleaned_data['bill_discount_type'] = 'AMOUNT'
+            b_type = 'AMOUNT'
+
         if b_input < Decimal('0.00'):
             self.add_error('bill_discount_input_value', _("Whole-bill discount cannot be negative."))
         elif b_type == 'PERCENTAGE' and b_input > Decimal('100.00'):
@@ -632,6 +697,7 @@ class GoodsReceivedNoteForm(forms.ModelForm):
         cleaned_data['vat_handling_mode'] = vat_mode
 
         return cleaned_data
+
 
 # ==============================================================================
 # 4. GRN LINE ITEM FORM & INLINE FORMSET
@@ -711,7 +777,7 @@ class GRNItemForm(forms.ModelForm):
 
         if not self.instance.pk:
             self.fields['conversion_factor'].initial = Decimal('1.000')
-            self.fields['discount_type'].initial = 'NONE'
+            self.fields['discount_type'].initial = 'AMOUNT'
             self.fields['discount_input_value'].initial = Decimal('0.00')
             self.fields['is_vat_applicable'].initial = True
             self.fields['vat_rate'].initial = Decimal('13.00')
@@ -725,7 +791,7 @@ class GRNItemForm(forms.ModelForm):
     def clean_purchase_rate(self):
         val = self.cleaned_data.get('purchase_rate')
         if val is None or val < Decimal('0.00'):
-            return Decimal('0.00') if self.is_draft else Decimal('0.00')
+            return Decimal('0.00')
         return val
 
     def clean_discount_input_value(self):
@@ -733,6 +799,14 @@ class GRNItemForm(forms.ModelForm):
         if val is None or val < Decimal('0.00'):
             return Decimal('0.00')
         return val
+
+    def clean_warranty_months(self):
+        val = self.cleaned_data.get('warranty_months')
+        return val if (val is not None and val >= 0) else 12
+
+    def clean_default_mdms_status(self):
+        val = self.cleaned_data.get('default_mdms_status')
+        return val or 'REGISTERED_OFFICIAL'
 
     def clean_vat_rate(self):
         val = self.cleaned_data.get('vat_rate')
@@ -761,6 +835,11 @@ class GRNItemForm(forms.ModelForm):
         if self.is_draft and not product:
             return cleaned_data
 
+        # Automatically treat HISAAV-style flat rupee discount as AMOUNT whenever > 0
+        if disc_input > Decimal('0.00') and disc_type in ('NONE', '', None):
+            disc_type = 'AMOUNT'
+            cleaned_data['discount_type'] = 'AMOUNT'
+
         vat_rate = cleaned_data.get('vat_rate')
         if vat_rate == Decimal('13.00'):
             cleaned_data['is_vat_applicable'] = True
@@ -779,7 +858,8 @@ class GRNItemForm(forms.ModelForm):
                     _(f"Discount amount (Rs. {disc_input:,.2f}) cannot exceed total line value (Rs. {line_gross:,.2f}).")
                 )
 
-        if product and (product.requires_imei_tracking or product.requires_serial_tracking):
+        # Non-blocking IMEI handling strictly for IMEI-tracked mobile phones (never for accessories)
+        if product and getattr(product, 'requires_imei_tracking', False):
             factor = cleaned_data.get('conversion_factor') or Decimal('1.000')
             base_units = (quantity * factor).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
 
@@ -792,20 +872,13 @@ class GRNItemForm(forms.ModelForm):
             expected_units = int(base_units)
             raw_tokens = [t.strip() for t in re.split(r'[\n,;]+', scanned_raw) if t.strip()]
 
-            # Differentiate between initial creation and editing an existing bill/item
-            is_existing_item = bool(self.instance and self.instance.pk)
-            is_parent_received = bool(
-                self.instance and self.instance.grn_id and getattr(self.instance.grn, 'status', '') == 'RECEIVED'
-            )
-
-            # Sanitized token extraction: Clean digits only, prevent format crashes
+            # Sanitize numeric IMEI tokens cleanly without ever raising a blocking ValidationError
             sanitized_tokens = []
             for token in raw_tokens:
                 parts = token.split('|')
                 im1 = parts[0].strip() if len(parts) > 0 and parts[0].strip() else ''
                 im2 = parts[1].strip() if len(parts) > 1 and parts[1].strip() else ''
 
-                # Keep token if primary IMEI has digits
                 clean_im1 = re.sub(r'\D', '', im1)
                 clean_im2 = re.sub(r'\D', '', im2) if im2 else ''
 
@@ -817,51 +890,25 @@ class GRNItemForm(forms.ModelForm):
                     else:
                         sanitized_tokens.append(clean_im1)
 
-            # Re-save cleaned tokens back to cleaned_data
-            if sanitized_tokens:
-                cleaned_data['scanned_imei_list'] = "\n".join(sanitized_tokens)
-            else:
-                cleaned_data['scanned_imei_list'] = ""
-
+            cleaned_data['scanned_imei_list'] = "\n".join(sanitized_tokens) if sanitized_tokens else ""
             tokens_count = len(sanitized_tokens)
 
-            # If this is an existing bill/item being updated (e.g. date change) or a draft,
-            # DO NOT raise a blocking ValidationError. Attach warning flags to instance instead.
-            if is_existing_item or is_parent_received or self.is_draft:
-                if tokens_count < expected_units:
-                    self.instance.has_imei_warning = True
-                    self.instance.imei_warning_message = (
-                        f"Warning: '{product.name}' has {tokens_count} of {expected_units} IMEIs entered. "
-                        f"Remaining {expected_units - tokens_count} unit(s) pending assignment."
-                    )
-                else:
-                    self.instance.has_imei_warning = False
-                    self.instance.imei_warning_message = ""
-                return cleaned_data
-
-            # For new GRN entries: Check system master toggle
-            sys_config = SystemConfiguration.get_solo()
-            enforce_imei = getattr(sys_config, 'enforce_imei_tracking', True)
-
-            # If master toggle is OFF or completely empty in backlog mode, allow saving with warning
-            if not enforce_imei:
-                if tokens_count < expected_units:
-                    self.instance.has_imei_warning = True
-                    self.instance.imei_warning_message = (
-                        f"Notice: '{product.name}' saved with {tokens_count} of {expected_units} IMEIs. "
-                        f"You can attach remaining IMEIs later."
-                    )
-                return cleaned_data
-
-            # If master toggle is ON: Non-blocking warning mode for partial/missing entries
-            if tokens_count != expected_units:
+            if expected_units > 0 and tokens_count < expected_units:
                 self.instance.has_imei_warning = True
                 self.instance.imei_warning_message = (
-                    f"Notice: Purchased quantity is {expected_units} unit(s), but {tokens_count} IMEI(s) provided. "
-                    f"Physical IMEIs can be linked via 'Scan / Enter IMEIs'."
+                    f"IMEI number is not added for '{product.name}' "
+                    f"({expected_units - tokens_count} of {expected_units} pending)."
                 )
+            else:
+                self.instance.has_imei_warning = False
+                self.instance.imei_warning_message = ""
+        else:
+            # Accessories and non-IMEI items never trigger IMEI warnings
+            self.instance.has_imei_warning = False
+            self.instance.imei_warning_message = ""
 
         return cleaned_data
+
 
 class BaseGRNItemFormSet(BaseInlineFormSet):
     def __init__(self, *args, **kwargs):
@@ -898,6 +945,7 @@ class BaseGRNItemFormSet(BaseInlineFormSet):
             self.instance.has_imei_warning = has_any_imei_warning
             self.instance.imei_warning_messages = warning_messages
 
+
 GRNItemFormSet = inlineformset_factory(
     GoodsReceivedNote,
     GRNItem,
@@ -906,6 +954,7 @@ GRNItemFormSet = inlineformset_factory(
     extra=0,
     can_delete=True
 )
+
 
 # ==============================================================================
 # 5. COMMERCIAL PURCHASE RETURN (DEBIT NOTE) FORMS & FORMSET
@@ -1010,6 +1059,7 @@ class PurchaseReturnForm(forms.ModelForm):
 
         return cleaned_data
 
+
 class PurchaseReturnItemForm(forms.ModelForm):
     class Meta:
         model = PurchaseReturnItem
@@ -1110,6 +1160,7 @@ class PurchaseReturnItemForm(forms.ModelForm):
 
         return cleaned_data
 
+
 PurchaseReturnItemFormSet = inlineformset_factory(
     PurchaseReturn,
     PurchaseReturnItem,
@@ -1117,6 +1168,7 @@ PurchaseReturnItemFormSet = inlineformset_factory(
     extra=1,
     can_delete=True
 )
+
 
 # ==============================================================================
 # 6. SUPPLIER PAYMENT / PAYOUT FORM (HISTORICAL DATES INCLUDED)

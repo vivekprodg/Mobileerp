@@ -116,6 +116,9 @@ class POSTerminalView(LoginRequiredMixin, TemplateView):
             'SHOP_TAX_MODE': config.tax_system_mode,
             'DEFAULT_TAX_RATE': str(config.default_vat_rate) if is_vat_mode else '0.00',
             'IS_VAT_MODE': is_vat_mode,
+            'today': today_ad,
+            'today_ad': today_ad,
+            'today_bs': current_bs_en,
             'CURRENT_BS_DATE_EN': current_bs_en,
             'CURRENT_BS_DATE_NP': current_bs_np,
             'active_fiscal_year': active_fiscal_year,
@@ -193,7 +196,10 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
             cust_phone = payload.get('customer_phone', '').strip()
             cust_pan = payload.get('customer_pan', '').strip()
             trade_in_voucher_id = payload.get('trade_in_voucher_id') or None
-            notes = payload.get('notes', '').strip()
+            narration = str(payload.get('narration', '') or '').strip()
+            bill_terms = str(payload.get('bill_terms', '') or '').strip()
+            raw_notes = str(payload.get('raw_notes', '') or '').strip()
+            notes = str(payload.get('notes', '') or '').strip()
             manager_pin = payload.get('manager_pin', '').strip()
             repair_ticket_id = payload.get('repair_ticket_id')
 
@@ -204,6 +210,7 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
             tax_mode = 'EXCLUSIVE' if raw_tax_mode in ['EXCLUSIVE', 'EXCL', 'BASE'] else 'INCLUSIVE'
 
             raw_bill_date_bs = str(payload.get('bill_date_bs') or '').strip()
+            raw_bill_date_ad = str(payload.get('bill_date_ad') or '').strip()
             target_date_ad: Optional[date] = None
             target_date_bs: Optional[str] = None
             target_fiscal_year: Optional[str] = None
@@ -247,6 +254,45 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
                         'status': 'error',
                         'error_code': 'DATE_CONVERSION_ERROR',
                         'message': f"Could not convert Nepali date '{raw_bill_date_bs}' to Gregorian calendar."
+                    }, status=400)
+            elif raw_bill_date_ad:
+                try:
+                    target_date_ad = datetime.strptime(raw_bill_date_ad[:10], '%Y-%m-%d').date()
+                    bs_y, bs_m, bs_d = NepaliCalendar.ad_to_bs(target_date_ad)
+                    target_date_bs = NepaliCalendar.format_bs(bs_y, bs_m, bs_d, lang='en')
+                    target_fiscal_year = NepaliCalendar.get_fiscal_year(bs_y, bs_m)
+
+                    locked_fy = AccountingFiscalYear.objects.filter(name=target_fiscal_year, is_closed=True).first()
+                    if locked_fy:
+                        active_open_fy = AccountingFiscalYear.objects.filter(is_closed=False).order_by('-start_date_ad').first()
+                        open_fy_name = active_open_fy.name if active_open_fy else "the current active fiscal year"
+                        if idempotency_key and cache_key:
+                            cache.delete(f"lock_{cache_key}")
+                        return JsonResponse({
+                            'status': 'error',
+                            'error_code': 'CLOSED_FISCAL_YEAR',
+                            'message': (
+                                f"Financial posting rejected: Selected date ({target_date_bs}) belongs to Fiscal Year {target_fiscal_year}, "
+                                f"which is audited and locked. Only transactions within {open_fy_name} are permitted."
+                            )
+                        }, status=400)
+                except ValueError as ve:
+                    logger.warning(f"Invalid A.D. date input '{raw_bill_date_ad}': {ve}")
+                    if idempotency_key and cache_key:
+                        cache.delete(f"lock_{cache_key}")
+                    return JsonResponse({
+                        'status': 'error',
+                        'error_code': 'INVALID_BILL_DATE',
+                        'message': f"Invalid Gregorian date format: '{raw_bill_date_ad}'. Expected YYYY-MM-DD."
+                    }, status=400)
+                except Exception as ex:
+                    logger.error(f"Failed to synchronize custom A.D. date '{raw_bill_date_ad}': {ex}", exc_info=True)
+                    if idempotency_key and cache_key:
+                        cache.delete(f"lock_{cache_key}")
+                    return JsonResponse({
+                        'status': 'error',
+                        'error_code': 'DATE_CONVERSION_ERROR',
+                        'message': f"Could not convert Gregorian date '{raw_bill_date_ad}' to Nepali calendar."
                     }, status=400)
 
             if not cart:
@@ -589,6 +635,8 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
                             'message': f"Repair Ticket {repair_ticket.ticket_number} has a fee of Rs. {repair_fee:.2f}. Add service to cart."
                         }, status=400)
 
+            missing_imei_warnings: List[str] = []
+
             with transaction.atomic():
                 estimate = SalesPOSService.process_checkout(
                     branch=branch,
@@ -609,10 +657,36 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
                     trade_in_voucher_id=trade_in_voucher_id,
                     manager_override_user=manager_override_user,
                     notes=notes,
+                    narration=narration,
+                    bill_terms=bill_terms,
+                    raw_notes=raw_notes,
                     bill_date_ad=target_date_ad,
                     bill_date_bs=target_date_bs,
                     fiscal_year=target_fiscal_year
                 )
+
+                # Non-blocking IMEI check strictly for serialized mobile phone sets (accessories/parts skipped)
+                for est_item in estimate.items.select_related('product').all():
+                    prod = est_item.product
+                    if prod and getattr(prod, 'requires_imei_tracking', False):
+                        has_imei = bool((est_item.imei_number or '').strip() or (est_item.secondary_imei or '').strip())
+                        if not has_imei:
+                            missing_imei_warnings.append(
+                                f"IMEI missing for mobile phone '{prod.name}' (Qty: {est_item.quantity:g}) on bill {estimate.estimate_number}."
+                            )
+
+                if missing_imei_warnings:
+                    AuditLog.objects.create(
+                        user=request.user,
+                        branch=branch,
+                        action_type='UPDATE',
+                        module='POS_Sales_IMEINotice',
+                        object_repr=estimate.estimate_number,
+                        details={
+                            'estimate_number': estimate.estimate_number,
+                            'warnings': missing_imei_warnings,
+                        }
+                    )
 
                 if repair_ticket_id:
                     repair_ticket = RepairTicket.objects.select_for_update().filter(id=repair_ticket_id).first()
@@ -654,6 +728,7 @@ class POSCheckoutAPIView(LoginRequiredMixin, View):
                 'non_taxable_amount': str(estimate.non_taxable_amount),
                 'vat_amount': str(estimate.vat_amount),
                 'discount_reason': estimate.discount_reason or "",
+                'warnings': missing_imei_warnings,
                 'print_url': f"/sales/estimates/{estimate.id}/thermal-slip/"
             }
 

@@ -388,6 +388,28 @@ class SalesPOSService:
             )
         ) else None
 
+        # Combine narration, bill_terms, raw_notes, and notes cleanly into estimate.notes
+        raw_narration = str(kwargs.get('narration') or '').strip()
+        raw_bill_terms = str(kwargs.get('bill_terms') or '').strip()
+        raw_notes_input = str(kwargs.get('raw_notes') or '').strip()
+        base_notes = str(notes or '').strip()
+
+        if raw_narration or raw_bill_terms or raw_notes_input:
+            combined_notes_parts = []
+            if raw_narration:
+                combined_notes_parts.append(raw_narration)
+            if raw_bill_terms:
+                combined_notes_parts.append(f"Terms: {raw_bill_terms}")
+            if raw_notes_input:
+                combined_notes_parts.append(f"Notes: {raw_notes_input}")
+            elif base_notes:
+                joined_so_far = " | ".join(combined_notes_parts)
+                if base_notes != joined_so_far and base_notes not in combined_notes_parts:
+                    combined_notes_parts.append(base_notes)
+            combined_notes = " | ".join(combined_notes_parts)
+        else:
+            combined_notes = base_notes
+
         estimate = SalesEstimate(
             estimate_number=estimate_number,
             branch=branch,
@@ -410,7 +432,7 @@ class SalesPOSService:
             trade_in_discount_amount=trade_in_credit_amt,
             trade_in_voucher_reference=trade_in_voucher.voucher_number if trade_in_voucher else None,
             manager_override_by=manager_override_user,
-            notes=notes,
+            notes=combined_notes,
             status='COMPLETED',
             is_vat_applicable=is_shop_vat_registered
         )
@@ -455,6 +477,10 @@ class SalesPOSService:
             is_historical=is_historical_import
         )
 
+        # Attach non-blocking warnings transiently for callers if any occurred
+        imei_warnings = calc_result.get('warnings', [])
+        estimate.warnings = imei_warnings
+
         # Apply Trade-In Restocking if present (Only for live sales)
         if trade_in_voucher and not is_historical_import:
             cls._apply_trade_in_restock(trade_in_voucher, estimate, branch, cashier)
@@ -490,50 +516,54 @@ class SalesPOSService:
         # ---------------------------------------------------------------------
         # 12. FORENSIC AUDIT LOG
         # ---------------------------------------------------------------------
+        audit_details = {
+            'bill_type': normalized_bill_type,
+            'tax_mode': clean_tax_mode,
+            'bill_date_ad': str(estimate.bill_date_ad),
+            'bill_date_bs': estimate.bill_date_bs,
+            'fiscal_year': estimate.fiscal_year,
+            'subtotal': str(estimate.subtotal),
+            'item_discount_total': str(estimate.item_discount_total),
+            'bill_discount_type': estimate.bill_discount_type,
+            'bill_discount_input': str(estimate.bill_discount_input_value),
+            'bill_discount_amount': str(estimate.bill_discount_amount),
+            'bill_discount_pct': str(estimate.bill_discount_percent),
+            'taxable_amount': str(estimate.taxable_amount),
+            'non_taxable_amount': str(estimate.non_taxable_amount),
+            'vat_amount': str(estimate.vat_amount),
+            'discount_reason': estimate.discount_reason or "",
+            'trade_in_credit': str(trade_in_credit_amt),
+            'excess_trade_in_credit': str(excess_trade_in_credit),
+            'round_off': str(estimate.round_off),
+            'grand_total': str(estimate.grand_total),
+            'total_cogs': str(estimate.total_cost_amount),
+            'total_gross_profit': str(estimate.total_gross_profit),
+            'paid': str(estimate.paid_amount),
+            'due': str(estimate.due_amount),
+            'payment_status': estimate.payment_status,
+            'is_historical_import': is_historical_import,
+            'payments': [
+                {
+                    'mode': p.payment_mode,
+                    'amount': str(p.amount),
+                    'transaction_ref': p.transaction_ref or ""
+                }
+                for p in payment_transactions
+            ],
+            'salesperson': estimate.salesperson.username if estimate.salesperson else cashier.username,
+            'manager_override': manager_override_user.username if manager_override_user else None,
+            'discount_approved_at': estimate.discount_approved_at.isoformat() if estimate.discount_approved_at else None
+        }
+        if imei_warnings:
+            audit_details['warnings'] = imei_warnings
+
         AuditLog.objects.create(
             user=cashier,
             branch=branch,
             action_type='CREATE',
             module='POS_Sales',
             object_repr=estimate.estimate_number,
-            details={
-                'bill_type': normalized_bill_type,
-                'tax_mode': clean_tax_mode,
-                'bill_date_ad': str(estimate.bill_date_ad),
-                'bill_date_bs': estimate.bill_date_bs,
-                'fiscal_year': estimate.fiscal_year,
-                'subtotal': str(estimate.subtotal),
-                'item_discount_total': str(estimate.item_discount_total),
-                'bill_discount_type': estimate.bill_discount_type,
-                'bill_discount_input': str(estimate.bill_discount_input_value),
-                'bill_discount_amount': str(estimate.bill_discount_amount),
-                'bill_discount_pct': str(estimate.bill_discount_percent),
-                'taxable_amount': str(estimate.taxable_amount),
-                'non_taxable_amount': str(estimate.non_taxable_amount),
-                'vat_amount': str(estimate.vat_amount),
-                'discount_reason': estimate.discount_reason or "",
-                'trade_in_credit': str(trade_in_credit_amt),
-                'excess_trade_in_credit': str(excess_trade_in_credit),
-                'round_off': str(estimate.round_off),
-                'grand_total': str(estimate.grand_total),
-                'total_cogs': str(estimate.total_cost_amount),
-                'total_gross_profit': str(estimate.total_gross_profit),
-                'paid': str(estimate.paid_amount),
-                'due': str(estimate.due_amount),
-                'payment_status': estimate.payment_status,
-                'is_historical_import': is_historical_import,
-                'payments': [
-                    {
-                        'mode': p.payment_mode,
-                        'amount': str(p.amount),
-                        'transaction_ref': p.transaction_ref or ""
-                    }
-                    for p in payment_transactions
-                ],
-                'salesperson': estimate.salesperson.username if estimate.salesperson else cashier.username,
-                'manager_override': manager_override_user.username if manager_override_user else None,
-                'discount_approved_at': estimate.discount_approved_at.isoformat() if estimate.discount_approved_at else None
-            }
+            details=audit_details
         )
 
         return estimate
@@ -898,6 +928,7 @@ class SalesPOSService:
         vat_sum = Decimal('0.00')
         exclusive_vat_to_add = Decimal('0.00')
         total_cogs = Decimal('0.00')
+        warnings_list: List[str] = []
 
         for line in processed_lines:
             product = line['product']
@@ -945,6 +976,11 @@ class SalesPOSService:
             # -----------------------------------------------------------------
             # 3. STOCK ALLOCATION & SERIAL TRACKING
             # -----------------------------------------------------------------
+            if not is_historical and product.requires_imei_tracking and not (imei_num or secondary_imei):
+                warnings_list.append(
+                    f"IMEI was not provided for '{product.name}' (Qty: {qty}); sold using standard stock deduction."
+                )
+
             actual_unit_cost, item_instance, batch_ref, warranty_exp, warranty_summary = cls._allocate_stock_and_cost(
                 product=product,
                 branch=branch,
@@ -1012,7 +1048,8 @@ class SalesPOSService:
             'non_taxable_total': non_taxable_total,
             'vat_sum': vat_sum,
             'exclusive_vat_to_add': exclusive_vat_to_add,
-            'total_cogs': total_cogs
+            'total_cogs': total_cogs,
+            'warnings': warnings_list
         }
 
     @classmethod
@@ -1056,12 +1093,9 @@ class SalesPOSService:
         has_imeis = bool(clean_imei_1 or clean_imei_2)
 
         # ---------------------------------------------------------------------
-        # SERIALIZED PHONE ALLOCATION LOGIC
+        # SERIALIZED PHONE ALLOCATION LOGIC (WHEN IMEI IS PROVIDED)
         # ---------------------------------------------------------------------
-        if is_phone and (enforce_imei or has_imeis):
-            if not has_imeis and enforce_imei:
-                raise ValidationError(f"Primary 15-Digit IMEI is strictly required for smartphone '{product.name}'.")
-
+        if is_phone and has_imeis:
             if clean_imei_1:
                 item_instance = ItemInstance.objects.select_for_update().filter(
                     Q(imei_1=clean_imei_1) | Q(imei_2=clean_imei_1),
@@ -1166,9 +1200,15 @@ class SalesPOSService:
             cls._deplete_fifo_batch_if_exists(product, branch, base_units)
 
         # ---------------------------------------------------------------------
-        # NON-SERIALIZED ACCESSORIES & BACKLOG PHONE ALLOCATION (WITHOUT IMEIS)
+        # NON-SERIALIZED ACCESSORIES & PHONE ALLOCATION WITHOUT IMEIS
         # ---------------------------------------------------------------------
         else:
+            if is_phone and not has_imeis:
+                logger.warning(
+                    f"[POS Non-Blocking IMEI Notice] Smartphone '{product.name}' (Qty: {base_units}) "
+                    f"sold on bill {estimate.estimate_number} without IMEI; falling back to FIFO & BranchStock deduction."
+                )
+
             actual_unit_cost, batch_ref = cls._deplete_fifo_batches(product, branch, base_units)
 
             if has_warranty:
@@ -1184,6 +1224,7 @@ class SalesPOSService:
         # Deduct physical warehouse shelf stock
         imei_log_str = f"{imei_num} / {secondary_imei}".strip(' /') if (imei_num or secondary_imei) else ""
         date_str_for_log = estimate.bill_date_bs or str(bill_date_ad)
+        missing_imei_note = " [IMEI Pending - Sold without IMEI]" if (is_phone and not has_imeis) else ""
         InventoryService.adjust_stock(
             product=product,
             branch=branch,
@@ -1191,7 +1232,7 @@ class SalesPOSService:
             movement_type='SALE',
             reference_doc=estimate.estimate_number,
             imei_or_serial=imei_log_str,
-            remarks=f"POS Sale to {estimate.recipient_display_name} on {date_str_for_log} by {estimate.salesperson.username}",
+            remarks=f"POS Sale to {estimate.recipient_display_name} on {date_str_for_log} by {estimate.salesperson.username}{missing_imei_note}",
             user=cashier,
             allow_negative=allow_negative
         )

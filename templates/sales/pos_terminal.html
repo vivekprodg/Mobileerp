@@ -1,292 +1,401 @@
 {% extends "core/base.html" %}
 {% load static humanize %}
 
-{% block title %}POS Billing Terminal | {{ COMPANY_NAME }}{% endblock %}
+{% block title %}Sales Bill / POS Terminal | {{ COMPANY_NAME }}{% endblock %}
 
 {% block extra_head %}
-<!-- Google Fonts & FontAwesome -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-<link rel="stylesheet" href="{% static 'css/pos.css' %}">
 
 <style>
 /* ==========================================================================
-   HISAAV-INSPIRED MINIMALIST POS WORKSPACE FOR MOBILE SOFT
-   Clean White & Soft Slate Canvas with Mobile Soft Royal Navy Accents
+   HISAAV CLEAN SALES TERMINAL UI — SCOPED STRICTLY TO .sales-clean-shell
+   Mirrors templates/purchases/grn_form.html (#0d9488 Teal & Crisp White)
    ========================================================================== */
-:root {
-    --ms-primary: #1e40af;          /* Mobile Soft Navy Blue */
-    --ms-primary-hover: #1d3557;
-    --ms-primary-light: #eff6ff;
-    --ms-primary-border: #bfdbfe;
+.sales-clean-shell {
+    --sc-teal: #0d9488;
+    --sc-teal-hover: #0f766e;
+    --sc-teal-soft: #f0fdfa;
+    --sc-teal-border: #99f6e4;
+    --sc-canvas: #f1f5f9;
+    --sc-card: #ffffff;
+    --sc-border: #e2e8f0;
+    --sc-border-strong: #cbd5e1;
+    --sc-text: #0f172a;
+    --sc-muted: #64748b;
+    --sc-danger: #dc2626;
+    --sc-danger-soft: #fef2f2;
+    --sc-warning: #d97706;
+    --sc-warning-soft: #fffbeb;
+    --sc-font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --sc-font-mono: 'JetBrains Mono', monospace;
 
-    --ms-accent: #f59e0b;           /* Amber / Shortcuts */
-    --ms-accent-light: #fffbeb;
-    --ms-success: #10b981;          /* Emerald Green Cash Pay */
-    --ms-success-hover: #059669;
-    --ms-danger: #ef4444;           /* Red for deletions and deductions */
-
-    --ms-bg-canvas: #f8fafc;
-    --ms-bg-card: #ffffff;
-    --ms-border: #e2e8f0;           /* Soft Hisaav Border */
-    --ms-text-dark: #0f172a;
-    --ms-text-muted: #64748b;
-    --ms-font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --ms-font-mono: 'JetBrains Mono', monospace;
-
-    --radius-sm: 6px;
-    --radius-md: 8px;
-    --radius-lg: 12px;
+    background-color: var(--sc-canvas);
+    color: var(--sc-text);
+    font-family: var(--sc-font-sans);
+    padding: 14px 18px 28px;
+    min-height: calc(100vh - 94px);
 }
 
-body {
-    background-color: var(--ms-bg-canvas);
-    color: var(--ms-text-dark);
-    font-family: var(--ms-font-sans);
+.sales-clean-shell .font-mono {
+    font-family: var(--sc-font-mono) !important;
+    font-variant-numeric: tabular-nums;
 }
 
-.font-mono {
-    font-family: var(--ms-font-mono) !important;
-}
-
-/* Master Fixed Workspace: Zero Outer Scroll */
-.hisaav-pos-wrapper {
-    max-width: 1560px;
+.sales-clean-container {
+    max-width: 1580px;
     margin: 0 auto;
-    padding: 10px 18px 24px;
     display: flex;
     flex-direction: column;
     gap: 14px;
 }
 
-/* Top Meta Navigation & Controls Bar */
-.hisaav-top-bar {
-    background: var(--ms-bg-card);
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-md);
+/* 1. Top Document Header Bar */
+.sales-clean-shell .sales-top-bar {
+    background: var(--sc-card);
+    border: 1px solid var(--sc-border);
+    border-radius: 10px;
     padding: 10px 16px;
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    gap: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.bill-type-pills {
+.sales-clean-shell .bill-type-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.sales-clean-shell .bill-type-caption {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--sc-muted);
+}
+
+.sales-clean-shell .bill-type-switch {
     display: inline-flex;
     background: #f1f5f9;
+    border: 1px solid var(--sc-border);
+    border-radius: 7px;
     padding: 3px;
-    border-radius: var(--radius-sm);
     gap: 2px;
 }
 
-.bill-pill-btn {
+.sales-clean-shell .bill-type-switch-btn {
     border: none;
     background: transparent;
     padding: 5px 14px;
     font-size: 12px;
     font-weight: 700;
-    color: var(--ms-text-muted);
-    border-radius: 4px;
+    color: var(--sc-muted);
+    border-radius: 5px;
+    cursor: pointer;
+    text-decoration: none !important;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.sales-clean-shell .bill-type-switch-btn:hover {
+    color: var(--sc-text);
+}
+
+.sales-clean-shell .bill-type-switch-btn.active {
+    background: var(--sc-teal);
+    color: #ffffff;
+    box-shadow: 0 1px 3px rgba(13, 148, 136, 0.28);
+}
+
+/* Sub-mode & Quick POS Tools Strip */
+.sales-clean-shell .pos-tools-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+}
+
+.sales-clean-shell .submode-pills {
+    display: inline-flex;
+    background: #f8fafc;
+    border: 1px solid var(--sc-border);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+}
+
+.sales-clean-shell .submode-btn {
+    border: none;
+    background: transparent;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--sc-muted);
+    border-radius: 5px;
     cursor: pointer;
     transition: all 0.15s ease;
 }
 
-.bill-pill-btn.active {
-    background: var(--ms-primary);
+.sales-clean-shell .submode-btn.active {
+    background: #0f172a;
     color: #ffffff;
-    box-shadow: 0 1px 2px rgba(30, 64, 175, 0.2);
 }
 
-.quick-tools-strip {
+.sales-clean-shell .btn-pos-tool {
+    background: #ffffff;
+    border: 1px solid var(--sc-border);
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--sc-text);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.sales-clean-shell .btn-pos-tool:hover {
+    border-color: var(--sc-teal);
+    background: var(--sc-teal-soft);
+    color: var(--sc-teal-hover);
+}
+
+/* Inline Two-Way BS <-> AD Bill Date Controls */
+.sales-clean-shell .bill-date-inline-group {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
 
-.btn-tool-outline {
-    background: #ffffff;
-    border: 1px solid var(--ms-border);
-    padding: 5px 12px;
-    border-radius: var(--radius-sm);
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--ms-text-dark);
+.sales-clean-shell .date-field-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    text-decoration: none !important;
-}
-
-.btn-tool-outline:hover {
     background: #f8fafc;
-    border-color: var(--ms-text-muted);
+    border: 1px solid var(--sc-border-strong);
+    border-radius: 7px;
+    padding: 3px 8px;
 }
 
-/* Entire Bill Date Badge is an Interactive Clickable Container */
-.bs-date-badge {
-    background: #ffffff;
-    border: 1px solid var(--ms-border);
-    padding: 5px 12px;
-    border-radius: var(--radius-sm);
+.sales-clean-shell .date-field-chip label {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--sc-muted);
+    margin: 0;
+    white-space: nowrap;
+    text-transform: uppercase;
+}
+
+.sales-clean-shell .date-field-chip input {
+    border: none;
+    background: transparent;
+    font-family: var(--sc-font-mono);
     font-size: 12px;
     font-weight: 700;
-    color: var(--ms-text-dark);
+    color: var(--sc-text);
+    outline: none;
+    padding: 2px 0;
+    width: 112px;
+}
+
+.sales-clean-shell .date-field-chip input[type="date"] {
+    width: 126px;
+}
+
+.sales-clean-shell .online-pill {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    user-select: none;
-    transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    font-size: 11px;
+    font-weight: 700;
+    color: #166534;
 }
 
-.bs-date-badge:hover {
-    background-color: var(--ms-primary-light);
-    border-color: var(--ms-primary-border);
-    color: var(--ms-primary);
-    box-shadow: 0 2px 5px rgba(30, 64, 175, 0.08);
-}
-
-.bs-date-badge:focus-visible {
-    outline: 2px solid var(--ms-primary);
-    outline-offset: 2px;
-}
-
-.online-status-dot {
-    width: 8px;
-    height: 8px;
-    background-color: var(--ms-success);
+.sales-clean-shell .online-dot {
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    display: inline-block;
-    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+    background: #16a34a;
 }
 
-/* Two-Column Master Grid */
-.hisaav-grid-layout {
+/* 2. Master Two-Column Grid */
+.sales-clean-shell .sales-grid-layout {
     display: grid;
-    grid-template-columns: 310px 1fr;
-    gap: 16px;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 14px;
     align-items: start;
 }
 
-/* Base Card */
-.hisaav-card {
-    background: var(--ms-bg-card);
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-md);
-    padding: 16px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+.sales-clean-shell .clean-card {
+    background: var(--sc-card);
+    border: 1px solid var(--sc-border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.sales-clean-shell .clean-card-title {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--sc-text);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sales-clean-shell .sc-form-group {
+    margin-bottom: 11px;
     position: relative;
 }
 
-.hisaav-card-header {
-    font-size: 13px;
-    font-weight: 800;
-    color: var(--ms-text-dark);
-    margin-bottom: 12px;
+.sales-clean-shell .sc-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--sc-muted);
+    margin-bottom: 4px;
+}
+
+.sales-clean-shell .sc-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.sales-clean-shell .sc-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 28px 0 10px;
+    border: 1px solid var(--sc-border-strong);
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--sc-text);
+    background: #ffffff;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sales-clean-shell .sc-input:focus {
+    border-color: var(--sc-teal);
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
+}
+
+.sales-clean-shell .btn-sc-clear {
+    position: absolute;
+    right: 7px;
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 2px 4px;
+    line-height: 1;
+}
+
+.sales-clean-shell .btn-sc-clear:hover {
+    color: var(--sc-danger);
+}
+
+.sales-clean-shell .btn-dashed-teal {
+    width: 100%;
+    padding: 8px 10px;
+    background: var(--sc-teal-soft);
+    border: 1px dashed var(--sc-teal);
+    color: var(--sc-teal-hover);
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.sales-clean-shell .btn-dashed-teal:hover {
+    background: #ccfbf1;
+}
+
+.sales-clean-shell .btn-outline-soft {
+    width: 100%;
+    padding: 7px 10px;
+    background: #ffffff;
+    border: 1px solid var(--sc-border-strong);
+    color: var(--sc-text);
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.sales-clean-shell .btn-outline-soft:hover {
+    background: #f8fafc;
+    border-color: var(--sc-teal);
+    color: var(--sc-teal-hover);
+}
+
+.sales-clean-shell .customer-due-pill {
+    font-family: var(--sc-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 9px;
+    border-radius: 6px;
+    margin-bottom: 10px;
     display: flex;
     justify-content: space-between;
     align-items: center;
 }
 
-/* Form Groups & Clearable Inputs */
-.hisaav-form-group {
-    margin-bottom: 12px;
-    position: relative;
-}
-
-.hisaav-label {
-    display: block;
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--ms-text-muted);
-    margin-bottom: 4px;
-}
-
-.hisaav-input-wrapper {
-    position: relative;
-    display: flex;
-    align-items: center;
-    width: 100%;
-}
-
-.hisaav-input {
-    width: 100%;
-    height: 36px;
-    padding: 0 10px;
-    background: #ffffff;
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-sm);
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--ms-text-dark);
-    outline: none;
-    transition: all 0.15s ease;
-}
-
-.hisaav-input:focus {
-    border-color: var(--ms-primary);
-    box-shadow: 0 0 0 2px rgba(30, 64, 175, 0.12);
-}
-
-.hisaav-input-wrapper input {
-    padding-right: 28px;
-}
-
-.btn-input-clear {
-    position: absolute;
-    right: 8px;
-    background: transparent;
-    border: none;
-    color: #94a3b8;
-    font-size: 14px;
-    font-weight: bold;
-    cursor: pointer;
-    line-height: 1;
-    padding: 2px 4px;
-    z-index: 5;
-}
-
-.btn-input-clear:hover {
-    color: var(--ms-danger);
-}
-
-.btn-outline-dashed-patron {
-    width: 100%;
-    padding: 8px;
-    background: var(--ms-primary-light);
-    border: 1px dashed var(--ms-primary);
-    color: var(--ms-primary);
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    text-align: center;
-}
-
-.btn-outline-dashed-patron:hover {
-    background: #dbeafe;
-}
-
-/* ==========================================================================
-   FLOATING AUTOCOMPLETE DROPDOWN TRAY STYLING (GRN-INSPIRED)
-   ========================================================================== */
-.pos-live-dropdown {
+/* Floating Autocomplete Dropdown */
+.sales-clean-shell .pos-live-dropdown {
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
     right: 0;
-    z-index: 1070;
+    z-index: 1090;
+    background: #ffffff;
+    border: 1px solid var(--sc-border-strong);
+    border-radius: 8px;
+    max-height: 280px;
+    overflow-y: auto;
+    box-shadow: 0 12px 28px -5px rgba(15, 23, 42, 0.18);
+}
+
+/* Global fixed-position row product dropdown so table horizontal scroll never clips it */
+.row-product-search-dropdown-fixed {
+    position: fixed !important;
+    z-index: 9990 !important;
     background: #ffffff;
     border: 1px solid #cbd5e1;
-    border-radius: var(--radius-md);
-    max-height: 290px;
+    border-radius: 8px;
+    max-height: 270px;
     overflow-y: auto;
-    box-shadow: 0 12px 28px -5px rgba(15, 23, 42, 0.16), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
+    box-shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.22);
 }
 
 .pos-suggestion-item {
@@ -296,9 +405,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    transition: background-color 0.12s ease;
-    text-decoration: none !important;
-    color: inherit;
+    gap: 8px;
 }
 
 .pos-suggestion-item:last-child {
@@ -307,542 +414,486 @@ body {
 
 .pos-suggestion-item:hover,
 .pos-suggestion-item.active {
-    background-color: #f8fafc;
-}
-
-.pos-suggestion-item.active {
-    border-left: 3px solid var(--ms-primary);
-    background-color: var(--ms-primary-light);
+    background-color: #f0fdfa;
+    border-left: 3px solid #0d9488;
 }
 
 .pos-suggestion-title {
     font-size: 12.5px;
     font-weight: 700;
-    color: var(--ms-text-dark);
+    color: #0f172a;
 }
 
 .pos-suggestion-subtitle {
     font-size: 11px;
-    color: var(--ms-text-muted);
-    font-family: var(--ms-font-mono);
+    color: #64748b;
+    font-family: 'JetBrains Mono', monospace;
 }
 
 .pos-suggestion-badge {
-    font-family: var(--ms-font-mono);
-    font-size: 10.5px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
     font-weight: 700;
     padding: 2px 7px;
     border-radius: 4px;
+    white-space: nowrap;
 }
 
-/* ==========================================================================
-   TWO-TIER STACKED CARD ARCHITECTURE (WITH EXPANDED DISCOUNT TOGGLE)
-   ========================================================================== */
-.pos-items-card-container {
-    background: var(--ms-bg-card);
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-md);
-    padding: 16px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
-    margin-bottom: 16px;
+/* 3. Right Workspace: Spacious HISAAV Items Table */
+.sales-clean-shell .items-panel {
+    background: var(--sc-card);
+    border: 1px solid var(--sc-border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    margin-bottom: 14px;
 }
 
-.pos-items-header-bar {
+.sales-clean-shell .items-panel-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 14px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #f1f5f9;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
+    margin-bottom: 12px;
 }
 
-.pos-items-header-title {
-    font-size: 13.5px;
+.sales-clean-shell .items-panel-title {
+    font-size: 14px;
     font-weight: 800;
-    color: var(--ms-text-dark);
-    letter-spacing: -0.01em;
+    color: var(--sc-text);
 }
 
-/* Segmented Tax Mode Toggle Group */
-.tax-mode-toggle-group {
+.sales-clean-shell .tax-mode-toggle-group {
     display: inline-flex;
     background: #f1f5f9;
-    padding: 3px;
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--sc-border);
+    border-radius: 7px;
+    padding: 2px;
     gap: 2px;
-    border: 1px solid var(--ms-border);
 }
 
-.tax-mode-btn {
+.sales-clean-shell .tax-mode-btn {
     border: none;
     background: transparent;
-    padding: 4px 12px;
+    padding: 4px 11px;
     font-size: 11px;
     font-weight: 700;
-    color: var(--ms-text-muted);
-    border-radius: 4px;
+    color: var(--sc-muted);
+    border-radius: 5px;
     cursor: pointer;
-    transition: all 0.15s ease;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    line-height: 1.2;
+    transition: all 0.15s ease;
 }
 
-.tax-mode-btn:hover {
-    color: var(--ms-text-dark);
-}
-
-.tax-mode-btn.active {
-    background: var(--ms-text-dark);
+.sales-clean-shell .tax-mode-btn.active {
+    background: var(--sc-teal);
     color: #ffffff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+    box-shadow: 0 1px 2px rgba(13, 148, 136, 0.25);
 }
 
-/* Two-Tier Card Item */
-.item-card {
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: var(--radius-sm);
-    padding: 12px 14px;
-    margin-bottom: 12px;
-    width: 100%;
-    box-sizing: border-box;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.item-card:hover, .item-card:focus-within {
-    border-color: #2563eb;
-    box-shadow: 0 2px 5px rgba(37, 99, 235, 0.08);
-}
-
-/* Tier 1: S.N., Product Name/IMEI, Remove Button */
-.tier-top {
+/* Non-blocking yellow Mobile IMEI reminder banner */
+.sales-clean-shell .imei-warning-banner {
+    background: var(--sc-warning-soft);
+    border: 1px solid #fde68a;
+    color: #92400e;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 10px;
-    width: 100%;
-}
-
-.item-sn {
-    font-size: 13px;
-    font-weight: 700;
-    color: #64748b;
-    width: 24px;
-    text-align: center;
-    flex-shrink: 0;
-}
-
-.product-input-wrapper {
-    flex: 1;
-    min-width: 0;
-    position: relative;
-}
-
-.field-label {
-    display: block;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    color: #64748b;
-    margin-bottom: 4px;
-    letter-spacing: 0.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.input-text {
-    width: 100%;
-    height: 38px;
-    padding: 0 12px;
-    font-size: 13.5px;
-    color: var(--ms-text-dark);
-    border: 1px solid #cbd5e1;
-    border-radius: 5px;
-    outline: none;
-    background: #fff;
-    transition: all 0.15s ease;
-}
-
-.input-text:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
-}
-
-.btn-remove {
-    background: transparent;
-    border: none;
-    color: #ef4444;
-    font-size: 22px;
-    font-weight: bold;
-    cursor: pointer;
-    width: 32px;
-    height: 38px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 4px;
-    flex-shrink: 0;
-    transition: background 0.15s ease;
-}
-
-.btn-remove:hover {
-    background-color: #fee2e2;
-}
-
-/* Tier 2: 6-Column Calculated Inputs Grid */
-.tier-bottom {
-    display: grid;
-    grid-template-columns: 1fr 1.5fr 1.5fr 2.4fr 1.1fr 1.8fr;
+    justify-content: space-between;
     gap: 10px;
-    width: 100%;
-    padding-left: 36px;
-    box-sizing: border-box;
+    margin-bottom: 10px;
 }
 
-.calc-field {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.calc-field input,
-.calc-field select {
-    width: 100%;
-    height: 38px;
-    padding: 0 8px;
-    font-size: 13.5px;
-    color: var(--ms-text-dark);
-    border: 1px solid #cbd5e1;
-    border-radius: 5px;
-    outline: none;
+/* Spacious HISAAV Table */
+.sales-clean-shell .hisaav-table-wrap {
+    border: 1px solid var(--sc-border);
+    border-radius: 8px;
+    overflow-x: auto;
     background: #ffffff;
-    box-sizing: border-box;
-    transition: all 0.15s ease;
 }
 
-.calc-field input:focus,
-.calc-field select:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+.sales-clean-shell .hisaav-items-table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 1220px;
 }
 
-.calc-field input.readonly {
+.sales-clean-shell .hisaav-items-table thead th {
+    background: #f8fafc;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--sc-border);
+    white-space: nowrap;
+}
+
+.sales-clean-shell .hisaav-items-table tbody td {
+    padding: 8px 6px;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: top;
+}
+
+.sales-clean-shell .hisaav-items-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.sales-clean-shell .hisaav-items-table tbody tr:hover {
+    background: #f8fafc;
+}
+
+.sales-clean-shell .tbl-input,
+.sales-clean-shell .tbl-select {
+    width: 100%;
+    height: 36px;
+    border: 1px solid var(--sc-border-strong);
+    border-radius: 6px;
+    padding: 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sc-text);
+    background: #ffffff;
+    outline: none;
+}
+
+.sales-clean-shell .tbl-input:focus,
+.sales-clean-shell .tbl-select:focus {
+    border-color: var(--sc-teal);
+    box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.14);
+}
+
+.sales-clean-shell .tbl-input-readonly {
     background: #f8fafc;
     border-color: #e2e8f0;
     color: #334155;
-    font-weight: 600;
 }
 
-.calc-field input.net-amount {
-    background: #f0fdf4;
-    border-color: #86efac;
-    color: #15803d;
-    font-weight: 700;
-    text-align: right;
-    padding-right: 10px;
+.sales-clean-shell .tbl-net-input {
+    background: #f0fdfa;
+    border-color: var(--sc-teal-border);
+    color: #0f766e;
+    font-weight: 800;
 }
 
-/* In-Row Item Discount Toggle Group */
-.item-disc-toggle-group .btn {
+/* Column Widths accommodating 1,000,000.00+ cleanly */
+.sales-clean-shell .col-sn { width: 46px; text-align: center; font-weight: 700; color: var(--sc-muted); padding-top: 16px !important; }
+.sales-clean-shell .col-product { min-width: 245px; }
+.sales-clean-shell .col-qty { width: 84px; }
+.sales-clean-shell .col-rate { min-width: 165px; }
+.sales-clean-shell .col-amount { min-width: 165px; }
+.sales-clean-shell .col-discount { min-width: 185px; }
+.sales-clean-shell .col-tax { width: 92px; }
+.sales-clean-shell .col-net { min-width: 175px; }
+.sales-clean-shell .col-del { width: 46px; text-align: center; padding-top: 10px !important; }
+
+/* Row Discount Segmented Toggle */
+.sales-clean-shell .row-disc-box {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sales-clean-shell .item-disc-toggle-group {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.sales-clean-shell .item-disc-toggle-group .btn {
+    height: 36px;
+    padding: 0 8px;
     font-size: 11px;
     font-weight: 800;
-    height: 38px;
-    padding: 0 9px;
-    border-color: #cbd5e1;
     border-radius: 0;
+    border-color: var(--sc-border-strong);
 }
 
-.item-disc-toggle-group .btn:first-child {
-    border-top-left-radius: 5px;
-    border-bottom-left-radius: 5px;
+.sales-clean-shell .item-disc-toggle-group .btn:first-child {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
 }
 
-.item-disc-toggle-group .btn.active {
-    background-color: var(--ms-text-dark, #0f172a);
-    color: #ffffff;
-    border-color: var(--ms-text-dark, #0f172a);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+.sales-clean-shell .item-disc-toggle-group .btn:last-child {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
 }
 
-.item-disc-symbol {
-    height: 38px;
-    border-color: #cbd5e1;
-    background-color: #f8fafc;
-    font-size: 11px;
+.sales-clean-shell .item-disc-toggle-group .btn.active {
+    background: var(--sc-teal) !important;
+    border-color: var(--sc-teal) !important;
+    color: #ffffff !important;
+}
+
+/* Mobile-only optional IMEI inline bar */
+.sales-clean-shell .imei-inline-bar {
+    margin-top: 5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.sales-clean-shell .btn-imei-pill {
+    border: 1px solid #fcd34d;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 10.5px;
     font-weight: 700;
-    border-radius: 0;
+    font-family: var(--sc-font-mono);
+    padding: 2px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.15s ease;
 }
 
-.calc-field-discount .input-group .form-control {
-    border-top-right-radius: 5px !important;
-    border-bottom-right-radius: 5px !important;
+.sales-clean-shell .btn-imei-pill.added {
+    border-color: var(--sc-teal-border);
+    background: var(--sc-teal-soft);
+    color: var(--sc-teal-hover);
 }
 
-/* Add Item Button Strip */
-.table-add-strip {
-    padding-top: 10px;
-    border-top: 1px solid #f1f5f9;
+.sales-clean-shell .btn-row-del {
+    border: none;
+    background: transparent;
+    color: #ef4444;
+    font-size: 16px;
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    cursor: pointer;
 }
 
-.btn-add-table-row {
-    background: #ffffff;
-    border: 1px solid var(--ms-primary);
-    color: var(--ms-primary);
-    font-weight: 700;
+.sales-clean-shell .btn-row-del:hover {
+    background: #fee2e2;
+}
+
+.sales-clean-shell .btn-add-row-teal {
+    margin-top: 10px;
+    background: var(--sc-teal-soft);
+    border: 1px solid var(--sc-teal);
+    color: var(--sc-teal-hover);
     font-size: 12px;
+    font-weight: 700;
     padding: 6px 16px;
-    border-radius: var(--radius-sm);
+    border-radius: 7px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    transition: all 0.15s ease;
 }
 
-.btn-add-table-row:hover {
-    background: var(--ms-primary-light);
+.sales-clean-shell .btn-add-row-teal:hover {
+    background: var(--sc-teal);
+    color: #ffffff;
 }
 
-/* Bottom Split: Left Notes / Deductions, Right Financial Summary */
-.hisaav-bottom-split {
+/* 4. Bottom Split (Left: Narration/Terms/Notes | Right: Summary & Payments) */
+.sales-clean-shell .sales-bottom-split {
     display: grid;
-    grid-template-columns: 1fr 380px;
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr) 430px;
+    gap: 14px;
     align-items: start;
 }
 
-.hisaav-notes-col {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.hisaav-textarea {
+.sales-clean-shell .sc-textarea {
     width: 100%;
-    height: 54px;
-    padding: 6px 10px;
-    background: #ffffff;
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-sm);
-    font-size: 12px;
+    min-height: 54px;
+    padding: 7px 10px;
+    border: 1px solid var(--sc-border-strong);
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--sc-text);
+    resize: vertical;
     outline: none;
-    resize: none;
-    font-family: inherit;
 }
 
-.hisaav-textarea:focus {
-    border-color: var(--ms-primary);
+.sales-clean-shell .sc-textarea:focus {
+    border-color: var(--sc-teal);
+    box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.14);
 }
 
-/* Vertical Financial Summary Card */
-.hisaav-summary-card {
-    background: var(--ms-bg-card);
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-md);
-    padding: 18px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+/* Summary Rows */
+.sales-clean-shell .summary-kv-row {
     display: flex;
-    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e2e8f0;
+    font-size: 12.5px;
+}
+
+.sales-clean-shell .summary-kv-row:last-of-type {
+    border-bottom: none;
+}
+
+.sales-clean-shell .summary-kv-label {
+    color: var(--sc-muted);
+    font-weight: 600;
+}
+
+.sales-clean-shell .summary-kv-value {
+    font-family: var(--sc-font-mono);
+    font-weight: 700;
+    color: var(--sc-text);
+}
+
+.sales-clean-shell .bill-disc-strip {
+    background: #f8fafc;
+    border: 1px dashed var(--sc-border-strong);
+    border-radius: 7px;
+    padding: 7px 10px;
+    margin: 6px 0;
+}
+
+.sales-clean-shell .bill-disc-toggle-group .btn.active {
+    background: var(--sc-teal) !important;
+    border-color: var(--sc-teal) !important;
+    color: #ffffff !important;
+}
+
+.sales-clean-shell .summary-total-banner {
+    margin-top: 8px;
+    background: var(--sc-teal-soft);
+    border: 1px solid var(--sc-teal-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.sales-clean-shell .summary-total-banner .lbl {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--sc-teal-hover);
+    text-transform: uppercase;
+}
+
+.sales-clean-shell .summary-total-banner .val {
+    font-family: var(--sc-font-mono);
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--sc-teal-hover);
+}
+
+/* Cash / Credit / Cheque Split */
+.sales-clean-shell .payment-split-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.sales-clean-shell .pay-box {
+    background: #f8fafc;
+    border: 1px solid var(--sc-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.sales-clean-shell .pay-box-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+}
+
+.sales-clean-shell .pay-box-head span {
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--sc-text);
+    text-transform: uppercase;
+}
+
+.sales-clean-shell .btn-mini-fill {
+    border: 1px solid var(--sc-border-strong);
+    background: #ffffff;
+    color: var(--sc-teal-hover);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.sales-clean-shell .btn-mini-fill:hover {
+    background: var(--sc-teal-soft);
+    border-color: var(--sc-teal);
+}
+
+.sales-clean-shell .cheque-toggle-row {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sales-clean-shell .cheque-details-box {
+    margin-top: 8px;
+    padding: 10px;
+    background: #f8fafc;
+    border: 1px solid var(--sc-border);
+    border-radius: 8px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.sales-clean-shell .bottom-action-row {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: 110px 1fr;
     gap: 10px;
 }
 
-.summary-card-title {
-    font-size: 12px;
-    font-weight: 800;
-    color: #64748b;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 2px;
-    border-bottom: 1px solid #f1f5f9;
-    padding-bottom: 6px;
-}
-
-.summary-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.summary-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 12px;
-    background-color: #f8fafc;
-    border: 1px solid #edf2f7;
-    border-radius: 6px;
-    transition: all 0.15s ease;
-}
-
-.summary-label {
+.sales-clean-shell .btn-cancel-bill {
+    height: 40px;
+    border: 1px solid var(--sc-border-strong);
+    background: #ffffff;
+    color: var(--sc-text);
+    border-radius: 8px;
     font-size: 13px;
-    font-weight: 600;
-    color: #475569;
-}
-
-.summary-value {
-    font-size: 14.5px;
     font-weight: 700;
-    color: #0f172a;
-    font-family: var(--ms-font-mono);
+    cursor: pointer;
 }
 
-/* Interactive Bill Discount Sub-Row Controls */
-.bill-discount-control-card {
-    background-color: #f8fafc;
-    border: 1px dashed #cbd5e1;
-    border-radius: var(--radius-sm);
-    padding: 8px 10px;
-    margin-top: -2px;
-    margin-bottom: 2px;
+.sales-clean-shell .btn-cancel-bill:hover {
+    background: #f1f5f9;
 }
 
-.bill-disc-sublabel {
-    font-size: 11px;
-    font-weight: 700;
-    color: #475569;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-}
-
-.bill-disc-toggle-group .btn {
-    font-size: 11px;
-    font-weight: 800;
-    min-height: 28px;
-    padding: 2px 8px;
-}
-
-.bill-disc-toggle-group .btn.active {
-    background-color: var(--ms-primary);
-    color: #ffffff;
-    border-color: var(--ms-primary);
-}
-
-#posBillDiscountInput {
-    height: 28px;
-    padding: 2px 8px;
-    border-radius: 0 4px 4px 0;
-    border: 1px solid #cbd5e1;
-}
-
-#posBillDiscountInput:focus {
-    border-color: var(--ms-primary);
-    box-shadow: 0 0 0 2px rgba(30, 64, 175, 0.12);
-}
-
-/* 13% VAT Highlight Row */
-.summary-row.tax-row {
-    background-color: #eff6ff;
-    border-color: #dbeafe;
-}
-.summary-row.tax-row .summary-label,
-.summary-row.tax-row .summary-value {
-    color: #1d4ed8;
-}
-
-/* Trade-In Deduction Row */
-.summary-row.trade-in-row {
-    background-color: #fff1f2;
-    border-color: #fecdd3;
-}
-.summary-row.trade-in-row .summary-label,
-.summary-row.trade-in-row .summary-value {
-    color: #dc2626;
-}
-
-/* Prominent Total Card */
-.total-box {
-    margin-top: 4px;
-    padding: 12px 14px;
-    background: linear-gradient(135deg, #1e3a8a, #2563eb);
+.sales-clean-shell .btn-create-bill-teal {
+    height: 40px;
+    border: none;
+    background: var(--sc-teal);
     color: #ffffff;
     border-radius: 8px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    box-shadow: 0 3px 8px rgba(37, 99, 235, 0.2);
-}
-
-.total-label {
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: #ffffff;
-}
-
-.total-amount {
-    font-size: 21px;
-    font-weight: 800;
-    font-family: var(--ms-font-mono);
-    color: #ffffff;
-}
-
-/* Full Width Emerald Cash Checkout Button */
-.btn-emerald-cash-checkout {
-    width: 100%;
-    height: 42px;
-    background: var(--ms-success);
-    color: #ffffff;
-    border: none;
-    border-radius: var(--radius-sm);
     font-size: 13.5px;
     font-weight: 800;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    margin-top: 4px;
-    transition: all 0.15s ease;
+    box-shadow: 0 2px 6px rgba(13, 148, 136, 0.28);
+    transition: background-color 0.15s ease;
 }
 
-.btn-emerald-cash-checkout:hover {
-    background: var(--ms-success-hover);
-    transform: translateY(-1px);
+.sales-clean-shell .btn-create-bill-teal:hover {
+    background: var(--sc-teal-hover);
 }
 
-.payment-sub-split-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    margin-top: 2px;
-}
-
-.btn-sub-tender {
-    height: 34px;
-    background: #ffffff;
-    border: 1px solid var(--ms-border);
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--ms-text-dark);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    transition: all 0.15s ease;
-}
-
-.btn-sub-tender:hover {
-    background: #f1f5f9;
-    border-color: #94a3b8;
-}
-
-@media (max-width: 1024px) {
-    .hisaav-grid-layout {
+@media (max-width: 1100px) {
+    .sales-clean-shell .sales-grid-layout {
         grid-template-columns: 1fr;
     }
-    .hisaav-bottom-split {
+    .sales-clean-shell .sales-bottom-split {
         grid-template-columns: 1fr;
     }
 }
@@ -850,439 +901,615 @@ body {
 {% endblock %}
 
 {% block content %}
-<div class="hisaav-pos-wrapper">
-    {% csrf_token %}
+<div class="sales-clean-shell">
+    <div class="sales-clean-container">
+        {% csrf_token %}
 
-    <!-- Hidden Configuration Meta Element (Consumed by pos_engine.js) -->
-    <div id="posTaxConfigMeta"
-         data-tax-mode="{{ SHOP_TAX_MODE|default:config.tax_system_mode|default:'EXEMPT' }}"
-         data-default-vat-rate="{{ DEFAULT_TAX_RATE|default:config.default_vat_rate|default:'0.00' }}"
-         data-enforce-imei="{% if SYS_CONFIG.enforce_imei_tracking == False or config.enforce_imei_tracking == False or ENFORCE_IMEI_TRACKING == False or enforce_imei_tracking == False %}false{% else %}true{% endif %}"
-         data-can-backdate="{% if user.is_superuser or user.role == 'OWNER' or user.role == 'MANAGER' or IS_MANAGER or IS_OWNER or not SYS_CONFIG.enforce_imei_tracking or SYS_CONFIG.allow_cashier_backdating %}true{% else %}false{% endif %}"
-         data-allow-cashier-backdating="{{ SYS_CONFIG.allow_cashier_backdating|yesno:'true,false' }}"
-         data-is-privileged="{% if user.is_superuser or user.role == 'OWNER' or user.role == 'MANAGER' or IS_MANAGER or IS_OWNER %}true{% else %}false{% endif %}"
-         data-today-bs="{{ CURRENT_BS_DATE_EN|default:'' }}"
-         data-today-bs-np="{{ CURRENT_BS_DATE_NP|default:'' }}"
-         data-active-fiscal-year="{{ active_fiscal_year|default:'2083/84' }}"
-         style="display: none;">
-    </div>
-
-    <!-- =========================================================================
-         1. TOP BAR: CLEAN WHITE CONTROLS, SHORTCUTS & BIKRAM SAMBAT DATE
-         ========================================================================= -->
-    <header class="hisaav-top-bar position-relative">
-        <div style="display: flex; align-items: center; gap: 14px;">
-            <!-- Bill Type Selector (Sales vs Estimates) with Active Class Binding -->
-            <div class="bill-type-pills">
-                <button type="button" class="bill-pill-btn active" id="btnBillTypeSales" title="Official Tax / Sales Bill">Sales Bill</button>
-                <button type="button" class="bill-pill-btn" id="btnBillTypeEstimate" title="Internal Quotation / Estimation Slip">Estimates</button>
-            </div>
-
-            <!-- Quick Operational Tools -->
-            <div class="quick-tools-strip">
-                <button type="button" class="btn-tool-outline" id="attachRepairPromptBtn" title="Search &amp; Attach Ready Repair Ticket [F7]">
-                    <i class="fas fa-wrench text-primary"></i> Repair [F7]
-                </button>
-                <button type="button" class="btn-tool-outline" id="attachTradeInPromptBtn" data-bs-toggle="modal" data-bs-target="#exchangeModal" title="Attach Old Phone Trade-In Voucher [F6]">
-                    <i class="fas fa-repeat text-warning"></i> Exchange [F6]
-                </button>
-                <button type="button" class="btn-tool-outline" id="posHoldCartBtn" title="Hold Active Bill [F9]">
-                    <i class="fas fa-pause text-muted"></i> Hold [F9]
-                </button>
-                <button type="button" class="btn-tool-outline" id="posRecallHeldCartsBtn" title="Recall Parked Bills [F10]">
-                    <i class="fas fa-folder-open text-muted"></i> Recall [F10]
-                </button>
-            </div>
+        <!-- Hidden Configuration Meta Element (Consumed by pos_engine.js) -->
+        <div id="posTaxConfigMeta"
+             data-tax-mode="{{ SHOP_TAX_MODE|default:config.tax_system_mode|default:'EXEMPT' }}"
+             data-default-vat-rate="{{ DEFAULT_TAX_RATE|default:config.default_vat_rate|default:'0.00' }}"
+             data-enforce-imei="{% if SYS_CONFIG.enforce_imei_tracking == False or config.enforce_imei_tracking == False or ENFORCE_IMEI_TRACKING == False or enforce_imei_tracking == False %}false{% else %}true{% endif %}"
+             data-can-backdate="{% if user.is_superuser or user.role == 'OWNER' or user.role == 'MANAGER' or IS_MANAGER or IS_OWNER or not SYS_CONFIG.enforce_imei_tracking or SYS_CONFIG.allow_cashier_backdating %}true{% else %}false{% endif %}"
+             data-allow-cashier-backdating="{{ SYS_CONFIG.allow_cashier_backdating|yesno:'true,false' }}"
+             data-is-privileged="{% if user.is_superuser or user.role == 'OWNER' or user.role == 'MANAGER' or IS_MANAGER or IS_OWNER %}true{% else %}false{% endif %}"
+             data-today-bs="{{ CURRENT_BS_DATE_EN|default:'' }}"
+             data-today-bs-np="{{ CURRENT_BS_DATE_NP|default:'' }}"
+             data-today-ad="{{ today_ad|date:'Y-m-d'|default:'' }}"
+             data-active-fiscal-year="{{ active_fiscal_year|default:'2083/84' }}"
+             style="display: none;">
         </div>
 
-        <!-- Right Side: Bikram Sambat Date & Outlet Status -->
-        <div style="display: flex; align-items: center; gap: 10px;">
-            
-            <!-- ENTIRE DATE BADGE IS AN INTERACTIVE CLICKABLE CONTAINER -->
-            <div class="bs-date-badge" id="btnChangeBillDate" role="button" tabindex="0" title="Click anywhere to change bill date">
-                <i class="far fa-calendar-check text-primary"></i>
-                <span class="text-muted" style="font-size: 11px;">Bill Date:</span>
-                <span id="displayBillDateBs" class="font-mono text-dark fw-bold">{{ CURRENT_BS_DATE_EN|default:"2083-06-12" }} BS</span>
-                <span class="badge bg-primary bg-opacity-10 text-primary fs-3xs fw-bold ms-1 px-1.5 py-0.5 border border-primary border-opacity-25">
-                    Change
-                </span>
-                <button type="button" class="btn btn-link p-0 text-danger text-decoration-none fs-2xs fw-bold ms-1 d-none" id="btnResetTodayDate" onclick="event.stopPropagation();">
-                    Reset
-                </button>
-            </div>
+        <!-- =================================================================
+             1. TOP HEADER: BILL TYPE SWITCH + POS TOOLS + TWO-WAY BS/AD DATE
+             ================================================================= -->
+        <header class="sales-top-bar">
+            <div class="bill-type-group">
+                <span class="bill-type-caption">Bill Type</span>
+                <div class="bill-type-switch" role="group" aria-label="Bill Type">
+                    <span class="bill-type-switch-btn active" aria-current="page">Sales</span>
+                    <a href="{% url 'purchases:grn_create' %}" class="bill-type-switch-btn" title="Switch to Purchase Bill (GRN)">Purchase</a>
+                </div>
 
-            <!-- Collapsible Datepicker Dropdown Wrapper (No "Apply" Button - 1-Click Auto Select) -->
-            <div class="p-2 bg-white border rounded-3 d-none shadow-lg position-absolute" id="customDatePickerWrapper" style="right: 20px; top: 52px; z-index: 1080; width: 310px;" onclick="event.stopPropagation();">
-                <div class="d-flex flex-column gap-2">
-                    <div class="d-flex align-items-center justify-content-between border-bottom pb-1">
-                        <span class="fs-2xs fw-bold text-dark text-uppercase"><i class="fas fa-calendar-alt text-primary me-1"></i> Historical Bill Date</span>
-                        <span class="badge bg-primary bg-opacity-10 text-primary font-mono fs-3xs">FY {{ active_fiscal_year|default:'2083/84' }}</span>
-                    </div>
-                    <div class="d-flex align-items-center gap-2">
-                        <input type="text" 
-                               id="posBillDateBsInput" 
-                               name="bill_date_bs" 
-                               class="form-control form-control-sm font-mono fs-xs nepali-datepicker text-center fw-bold text-primary flex-grow-1" 
-                               value="{{ CURRENT_BS_DATE_EN|default:'' }}" 
-                               placeholder="YYYY-MM-DD (BS)" 
-                               autocomplete="off">
-                        <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-3 fs-2xs rounded-pill" id="btnCancelCustomDate">Cancel</button>
-                    </div>
-                    <div class="text-muted fs-3xs text-center">
-                        <i class="fas fa-hand-pointer text-primary me-1"></i> Click any day on the calendar to update date instantly
-                    </div>
-                    <div id="dateValidationErrorAlert" class="alert alert-danger p-1 fs-3xs d-none mb-0 text-center"></div>
+                <!-- Sub-Mode: Official Sales Bill vs Internal Estimate -->
+                <div class="submode-pills ms-1">
+                    <button type="button" class="submode-btn active" id="btnBillTypeSales" title="Official Tax / Sales Bill">Sales Bill</button>
+                    <button type="button" class="submode-btn" id="btnBillTypeEstimate" title="Internal Estimation Slip">Estimate</button>
                 </div>
             </div>
 
-            <div class="bs-date-badge" style="gap: 6px; cursor: default;">
-                <span class="online-status-dot"></span>
-                <span style="font-size: 11px;" id="posNetworkStatusBadge">Online</span>
+            <!-- Compact Operational POS Tools -->
+            <div class="pos-tools-strip">
+                <button type="button" class="btn-pos-tool" id="attachRepairPromptBtn" title="Search &amp; Attach Ready Repair Ticket [F7]">
+                    <i class="fas fa-wrench text-primary"></i> Repair [F7]
+                </button>
+                <button type="button" class="btn-pos-tool" id="attachTradeInPromptBtn" data-bs-toggle="modal" data-bs-target="#exchangeModal" title="Attach Old Phone Trade-In Voucher [F6]">
+                    <i class="fas fa-repeat text-warning"></i> Exchange [F6]
+                </button>
+                <button type="button" class="btn-pos-tool" id="posHoldCartBtn" title="Hold Active Bill [F9]">
+                    <i class="fas fa-pause text-secondary"></i> Hold [F9]
+                </button>
+                <button type="button" class="btn-pos-tool" id="posRecallHeldCartsBtn" title="Recall Parked Bills [F10]">
+                    <i class="fas fa-folder-open text-secondary"></i> Recall [F10]
+                </button>
             </div>
 
-            <div class="text-muted fs-xs font-mono">
-                {{ active_branch.code|default:STORE_OUTLET_CODE }}
+            <!-- Right: Inline Two-Way BS <-> AD Bill Date + Status -->
+            <div class="bill-date-inline-group">
+                <div class="date-field-chip" title="Bill Date in Bikram Sambat (Nepali)">
+                    <label for="posBillDateBsInput">Date (BS)</label>
+                    <input type="text"
+                           id="posBillDateBsInput"
+                           name="bill_date_bs"
+                           class="nepali-datepicker"
+                           value="{{ CURRENT_BS_DATE_EN|default:'' }}"
+                           placeholder="YYYY-MM-DD"
+                           autocomplete="off">
+                </div>
+
+                <div class="date-field-chip" title="Bill Date in Gregorian (English AD)">
+                    <label for="posBillDateAdInput">Date (AD)</label>
+                    <input type="date"
+                           id="posBillDateAdInput"
+                           name="bill_date_ad"
+                           value="{{ today_ad|date:'Y-m-d'|default:'' }}">
+                </div>
+
+                <button type="button" class="btn btn-link p-0 text-danger text-decoration-none fs-2xs fw-bold d-none" id="btnResetTodayDate">
+                    Today
+                </button>
+
+                <span class="online-pill">
+                    <span class="online-dot"></span>
+                    <span id="posNetworkStatusBadge">Online</span>
+                    <span class="text-muted font-mono">&bull; {{ active_branch.code|default:STORE_OUTLET_CODE }}</span>
+                </span>
+            </div>
+        </header>
+
+        <div id="dateValidationErrorAlert" class="alert alert-danger py-1 px-3 fs-xs d-none mb-0"></div>
+
+        <!-- Sequential Dual-IMEI Active Banner -->
+        <div id="dualImeiActivePrompt" class="p-2 bg-white border border-warning rounded-3 d-none shadow-xs">
+            <div class="d-flex justify-content-between align-items-center">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="spinner-grow spinner-grow-sm text-warning" role="status"></span>
+                    <span class="fw-bold text-dark fs-xs" id="dualScanPromptTitle">Dual-SIM Scan:</span>
+                    <strong class="text-dark fs-xs" id="dualScanPromptModelName">Phone Model</strong>
+                    <span class="badge bg-success bg-opacity-10 text-success border border-success font-mono fs-2xs" id="slotBadgeImei1">
+                        IMEI 1: <span id="slotValImei1">---</span>
+                    </span>
+                    <span class="badge bg-warning bg-opacity-10 text-dark border border-warning font-mono fs-2xs" id="slotBadgeImei2">
+                        SCAN IMEI 2 NOW...
+                    </span>
+                </div>
+                <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 fs-2xs rounded-pill" id="skipImei2Btn">Skip IMEI 2</button>
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 fs-2xs rounded-pill" id="cancelDualScanBtn">Cancel</button>
+                </div>
             </div>
         </div>
-    </header>
 
-    <!-- Sequential Dual-IMEI Active Banner (Appears dynamically upon scanning handset) -->
-    <div id="dualImeiActivePrompt" class="p-2 bg-primary bg-opacity-10 border border-primary border-opacity-25 rounded-3 d-none shadow-xs">
-        <div class="d-flex justify-content-between align-items-center">
-            <div class="d-flex align-items-center gap-2">
-                <span class="spinner-grow spinner-grow-sm text-primary" role="status"></span>
-                <span class="fw-bold text-dark fs-xs" id="dualScanPromptTitle">📱 Dual-SIM Scan:</span>
-                <strong class="text-primary fs-xs" id="dualScanPromptModelName">Phone Model</strong>
-                <span class="badge bg-success bg-opacity-10 text-success border border-success font-mono fs-2xs" id="slotBadgeImei1">
-                    IMEI 1: <span id="slotValImei1">---</span>
-                </span>
-                <span class="badge bg-warning bg-opacity-10 text-dark border border-warning font-mono fs-2xs" id="slotBadgeImei2">
-                    SCAN IMEI 2 NOW...
-                </span>
-            </div>
-            <div class="d-flex gap-1">
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 fs-2xs rounded-pill" id="skipImei2Btn">Skip IMEI 2</button>
-                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 fs-2xs rounded-pill" id="cancelDualScanBtn">Cancel</button>
-            </div>
-        </div>
-    </div>
+        <!-- =================================================================
+             2. MASTER TWO-COLUMN WORKSPACE
+             ================================================================= -->
+        <div class="sales-grid-layout">
 
-    <!-- =========================================================================
-         2. MASTER 2-COLUMN WORKSPACE
-         Left: Barcode Scanner & Patron Card
-         Right: Line Items Two-Tier Card Container & Bottom Summary
-         ========================================================================= -->
-    <div class="hisaav-grid-layout">
-        
-        <!-- ======================= LEFT COLUMN: SCANNER & PATRON ======================= -->
-        <div style="display: flex; flex-direction: column; gap: 14px;">
-            
-            <!-- Card 1: Fast Barcode & 15-Digit IMEI Scanner (With Instant Zero-Query Dropdown) -->
-            <div class="hisaav-card">
-                <div class="hisaav-form-group mb-0 position-relative" data-search-url="/products/api/search/?mode=pos">
-                    <label class="hisaav-label" for="posProductSearchInput">
-                        <i class="fas fa-barcode text-primary me-1"></i> Scan Barcode / 15-Digit IMEI
-                    </label>
-                    <div class="hisaav-input-wrapper position-relative">
-                        <input type="text" 
-                               id="posProductSearchInput" 
-                               class="hisaav-input font-mono" 
-                               placeholder="Scan product bar code or IMEI..." 
-                               autofocus 
-                               autocomplete="off">
-                        <button type="button" class="btn btn-link p-0 text-primary position-absolute end-0 me-2 border-0" id="posOpenCameraButton" title="Scan with Camera">
-                            <i class="fas fa-camera"></i>
+            <!-- LEFT SIDEBAR: SCANNER + CUSTOMER CARD -->
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+
+                <!-- Barcode / IMEI Quick Scan -->
+                <div class="clean-card">
+                    <div class="sc-form-group mb-0" data-search-url="/products/api/search/?mode=pos">
+                        <label class="sc-label" for="posProductSearchInput">
+                            <i class="fas fa-barcode me-1" style="color: var(--sc-teal);"></i> Scan Barcode / 15-Digit IMEI [F2]
+                        </label>
+                        <div class="sc-input-wrap">
+                            <input type="text"
+                                   id="posProductSearchInput"
+                                   class="sc-input font-mono"
+                                   placeholder="Scan barcode or IMEI..."
+                                   autofocus
+                                   autocomplete="off">
+                            <button type="button" class="btn btn-link p-0 position-absolute end-0 me-2 border-0" id="posOpenCameraButton" title="Scan with Camera" style="color: var(--sc-teal);">
+                                <i class="fas fa-camera"></i>
+                            </button>
+                        </div>
+                        <div id="barcodeSearchDropdown" class="pos-live-dropdown d-none"></div>
+                    </div>
+                </div>
+
+                <!-- Customer Details Card -->
+                <div class="clean-card">
+                    <div class="clean-card-title">
+                        <span>Customer Details</span>
+                        <button type="button" class="btn btn-link p-0 text-decoration-none fs-2xs fw-bold" id="quickWalkInCustomerBtn" style="color: var(--sc-teal);">
+                            Walk-in
                         </button>
                     </div>
 
-                    <!-- Floating Live Dropdown Tray for Barcode/Product Autocomplete -->
-                    <div id="barcodeSearchDropdown" class="pos-live-dropdown d-none"></div>
-                </div>
-            </div>
+                    <input type="hidden" name="customer_id" id="posCustomerId" value="">
 
-            <!-- Card 2: Patron / Customer Information Card (Clean Context Binding) -->
-            <div class="hisaav-card position-relative">
-                <div class="hisaav-card-header">
-                    <span>Patron Details</span>
-                    <button type="button" class="btn btn-link p-0 text-primary text-decoration-none fs-2xs fw-bold" id="quickWalkInCustomerBtn">
-                        Walk-in
+                    <div id="customerDuePill" class="customer-due-pill d-none">
+                        <span id="customerDueLabel">Balance</span>
+                        <span id="customerDueVal">Rs. 0.00</span>
+                    </div>
+
+                    <!-- Customer Name -->
+                    <div class="sc-form-group" data-search-url="/customers/api/search/">
+                        <label class="sc-label" for="posCustomerInput">Customer Name</label>
+                        <div class="sc-input-wrap">
+                            <input type="text"
+                                   id="posCustomerInput"
+                                   class="sc-input"
+                                   placeholder="Search or enter customer..."
+                                   value=""
+                                   autocomplete="off">
+                            <button type="button" class="btn-sc-clear" id="clearCustomerNameBtn" title="Clear customer name">&times;</button>
+                        </div>
+                        <div id="customerSearchDropdown" class="pos-live-dropdown d-none"></div>
+                    </div>
+
+                    <!-- Customer PAN -->
+                    <div class="sc-form-group">
+                        <label class="sc-label" for="posCustomerPanInput">Customer PAN</label>
+                        <div class="sc-input-wrap">
+                            <input type="text"
+                                   id="posCustomerPanInput"
+                                   class="sc-input font-mono"
+                                   placeholder="9-Digit PAN"
+                                   maxlength="15"
+                                   autocomplete="off">
+                            <button type="button" class="btn-sc-clear" id="clearCustomerPanBtn" title="Clear PAN">&times;</button>
+                        </div>
+                    </div>
+
+                    <!-- Customer Mobile -->
+                    <div class="sc-form-group">
+                        <label class="sc-label" for="posCustomerMobileInput">Customer Mobile</label>
+                        <div class="sc-input-wrap">
+                            <input type="text"
+                                   id="posCustomerMobileInput"
+                                   class="sc-input font-mono"
+                                   placeholder="98XXXXXXXX"
+                                   value=""
+                                   autocomplete="off">
+                            <button type="button" class="btn-sc-clear" id="clearCustomerMobileBtn" title="Clear mobile">&times;</button>
+                        </div>
+                    </div>
+
+                    <!-- Dedicated Quick-Add Customer Button -->
+                    <button type="button" class="btn-dashed-teal" data-bs-toggle="modal" data-bs-target="#addCustomerModal">
+                        <i class="fas fa-user-plus"></i> + Add New Customer
+                    </button>
+
+                    <!-- Separate Quick-Add Product Button -->
+                    <button type="button" class="btn-outline-soft" data-bs-toggle="modal" data-bs-target="#quickAddProductModal">
+                        <i class="fas fa-box-open" style="color: var(--sc-teal);"></i> + Add New Product
                     </button>
                 </div>
 
-                <!-- Hidden Input Bound to Database Customer ID -->
-                <input type="hidden" name="customer_id" id="posCustomerId" value="">
-
-                <!-- Field 1: Patron Name with '×' Clear Button and Floating Dropdown -->
-                <div class="hisaav-form-group position-relative" data-search-url="/customers/api/search/">
-                    <label class="hisaav-label" for="posCustomerInput">Patron Name</label>
-                    <div class="hisaav-input-wrapper position-relative">
-                        <input type="text" 
-                               id="posCustomerInput" 
-                               class="hisaav-input" 
-                               placeholder="Enter or select customer name..." 
-                               value=""
-                               autocomplete="off">
-                        <button type="button" class="btn-input-clear" id="clearCustomerNameBtn" title="Clear customer name">&times;</button>
-                    </div>
-
-                    <!-- Floating Live Dropdown Tray for Customer Suggestions -->
-                    <div id="customerSearchDropdown" class="pos-live-dropdown d-none"></div>
-                </div>
-
-                <!-- Field 2: Patron PAN with '×' Clear Button -->
-                <div class="hisaav-form-group">
-                    <label class="hisaav-label" for="posCustomerPanInput">Patron Pan</label>
-                    <div class="hisaav-input-wrapper">
-                        <input type="text" 
-                               id="posCustomerPanInput" 
-                               class="hisaav-input font-mono" 
-                               placeholder="9-Digit PAN" 
-                               maxlength="15"
-                               autocomplete="off">
-                        <button type="button" class="btn-input-clear" id="clearCustomerPanBtn" title="Clear PAN">&times;</button>
+                <!-- Optional Linked Repair Banner -->
+                <div id="linkedRepairCard" class="clean-card border-info bg-info bg-opacity-10 d-none fs-xs">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="badge bg-info text-white font-mono" id="dispRepairTicketNo">SRV-0001</span>
+                            <strong class="d-block text-dark mt-1" id="dispRepairDevice">Handset Model</strong>
+                        </div>
+                        <div class="text-end">
+                            <span class="font-mono fw-bold text-primary" id="dispRepairFee">Rs. 0.00</span>
+                            <button type="button" class="btn btn-link text-danger p-0 border-0 d-block fs-3xs" id="btnDetachRepairTicket">Detach</button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- Field 3: Patron Mobile with '×' Clear Button -->
-                <div class="hisaav-form-group">
-                    <label class="hisaav-label" for="posCustomerMobileInput">Patron Mobile</label>
-                    <div class="hisaav-input-wrapper">
-                        <input type="text" 
-                               id="posCustomerMobileInput" 
-                               class="hisaav-input font-mono" 
-                               placeholder="Phone number..." 
-                               value=""
-                               autocomplete="off">
-                        <button type="button" class="btn-input-clear" id="clearCustomerMobileBtn" title="Clear mobile">&times;</button>
-                    </div>
-                </div>
-
-                <!-- Action: Add New Patron -->
-                <button type="button" class="btn-outline-dashed-patron" data-bs-toggle="modal" data-bs-target="#quickAddProductModal">
-                    + Add New Patron
-                </button>
             </div>
 
-            <!-- Optional Linked Repair Banner (If attached via F7) -->
-            <div id="linkedRepairCard" class="card border border-info bg-info bg-opacity-10 p-2 rounded-3 d-none fs-xs">
-                <div class="d-flex justify-content-between align-items-center">
+            <!-- RIGHT WORKSPACE: SPACIOUS TABLE + BOTTOM SPLIT -->
+            <div>
+
+                <!-- Items Table Panel -->
+                <div class="items-panel">
+                    <div class="items-panel-header">
+                        <span class="items-panel-title">Invoice Items</span>
+
+                        <div class="d-inline-flex align-items-center gap-2 flex-wrap">
+                            <span class="text-muted fw-bold" style="font-size: 11px; text-transform: uppercase;">Pricing Mode:</span>
+                            <div class="tax-mode-toggle-group" id="taxModeToggleGroup" role="group" aria-label="Tax Calculation Mode">
+                                <button type="button"
+                                        class="tax-mode-btn active"
+                                        id="btnTaxModeInclusive"
+                                        data-mode="INCLUSIVE"
+                                        title="MRP Mode: The price entered is the final customer price containing 13% VAT.">
+                                    <i class="fas fa-tag"></i> MRP Mode (Tax Included)
+                                </button>
+                                <button type="button"
+                                        class="tax-mode-btn"
+                                        id="btnTaxModeExclusive"
+                                        data-mode="EXCLUSIVE"
+                                        title="Base Rate Mode: 13% VAT will be calculated and added on top.">
+                                    <i class="fas fa-plus-circle"></i> Base Rate Mode (+13% VAT Added)
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Non-blocking Yellow Reminder Banner ONLY when a mobile set row lacks IMEI -->
+                    <div id="phoneImeiBanner" class="imei-warning-banner d-none">
+                        <div>
+                            <i class="fas fa-mobile-screen-button me-1"></i>
+                            <span id="phoneImeiBannerText">Mobile phone set(s) in this bill do not have an IMEI assigned yet. IMEI is optional — you can assign it now or still create the bill.</span>
+                        </div>
+                    </div>
+
+                    <!-- Spacious HISAAV Items Table (Row 1 Always Visible) -->
+                    <div class="hisaav-table-wrap">
+                        <table class="hisaav-items-table">
+                            <thead>
+                                <tr>
+                                    <th class="text-center">S.N</th>
+                                    <th>Product Name</th>
+                                    <th class="text-center">Qty</th>
+                                    <th class="text-end">Rate</th>
+                                    <th class="text-end">Amount</th>
+                                    <th>Discount</th>
+                                    <th>Tax</th>
+                                    <th class="text-end">Net Amount</th>
+                                    <th class="text-center">Del</th>
+                                </tr>
+                            </thead>
+                            <tbody id="itemsContainer">
+                                <tr class="cart-item-row" id="item-row-1" data-index="0">
+                                    <td class="col-sn">1</td>
+                                    <td class="col-product">
+                                        <input type="hidden" class="row-product-id" value="">
+                                        <input type="text"
+                                               class="tbl-input product-name-input"
+                                               placeholder="Type product name or scan IMEI..."
+                                               autocomplete="off">
+                                        <div class="imei-inline-bar d-none">
+                                            <button type="button" class="btn-imei-pill" data-index="0">
+                                                <i class="fas fa-barcode"></i> IMEI Missing (0/1) - Optional
+                                            </button>
+                                        </div>
+                                    </td>
+                                    <td class="col-qty">
+                                        <input type="number" class="tbl-input calc-qty cart-qty-input font-mono text-center" value="1" min="1" step="any">
+                                    </td>
+                                    <td class="col-rate">
+                                        <input type="number" step="0.01" min="0" class="tbl-input calc-rate cart-price-input font-mono text-end" value="0.00">
+                                    </td>
+                                    <td class="col-amount">
+                                        <input type="text" class="tbl-input tbl-input-readonly calc-amount row-gross-amount font-mono text-end" value="0.00" readonly>
+                                    </td>
+                                    <td class="col-discount">
+                                        <div class="row-disc-box">
+                                            <div class="btn-group btn-group-sm item-disc-toggle-group" role="group">
+                                                <button type="button" class="btn btn-sm btn-outline-secondary active item-disc-mode-btn" data-index="0" data-mode="PERCENTAGE">%</button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary item-disc-mode-btn" data-index="0" data-mode="AMOUNT">Rs.</button>
+                                            </div>
+                                            <input type="number" step="any" min="0" max="100" class="tbl-input calc-discount cart-disc-input font-mono text-end" value="0" placeholder="0">
+                                        </div>
+                                    </td>
+                                    <td class="col-tax">
+                                        <select class="tbl-select calc-tax cart-tax-select">
+                                            <option value="13%" selected>13%</option>
+                                            <option value="No">No</option>
+                                        </select>
+                                    </td>
+                                    <td class="col-net">
+                                        <input type="text" class="tbl-input tbl-net-input calc-net row-net-amount font-mono text-end" value="0.00" readonly>
+                                    </td>
+                                    <td class="col-del">
+                                        <button type="button" class="btn-row-del cart-remove-btn" title="Remove row">&times;</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
                     <div>
-                        <span class="badge bg-info text-white font-mono" id="dispRepairTicketNo">SRV-0001</span>
-                        <strong class="d-block text-dark mt-1" id="dispRepairDevice">Handset Model</strong>
-                    </div>
-                    <div class="text-end">
-                        <span class="font-mono fw-bold text-primary" id="dispRepairFee">Rs. 0.00</span>
-                        <button type="button" class="btn btn-link text-danger p-0 border-0 d-block fs-3xs" id="btnDetachRepairTicket">Detach</button>
-                    </div>
-                </div>
-            </div>
-
-        </div>
-
-        <!-- ======================= RIGHT COLUMN: TWO-TIER ITEMS & FINANCIALS ======================= -->
-        <div>
-            
-            <!-- Two-Tier Stacked Items Card Container -->
-            <div class="pos-items-card-container">
-                <div class="pos-items-header-bar">
-                    <span class="pos-items-header-title">Invoice Items</span>
-
-                    <!-- Segmented Tax Mode Toggle Switch: MRP Mode vs Base Rate Mode -->
-                    <div class="d-inline-flex align-items-center gap-2">
-                        <span class="text-muted fw-bold" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px;">Pricing Mode:</span>
-                        <div class="tax-mode-toggle-group" id="taxModeToggleGroup" role="group" aria-label="Tax Calculation Mode">
-                            <button type="button" 
-                                    class="tax-mode-btn active" 
-                                    id="btnTaxModeInclusive" 
-                                    data-mode="INCLUSIVE" 
-                                    title="MRP Mode: The price entered is the final customer price containing 13% VAT. Total matches MRP.">
-                                <i class="fas fa-tag text-warning"></i> MRP Mode (Tax Included)
-                            </button>
-                            <button type="button" 
-                                    class="tax-mode-btn" 
-                                    id="btnTaxModeExclusive" 
-                                    data-mode="EXCLUSIVE" 
-                                    title="Base Rate Mode: The price entered is before VAT. 13% VAT will be calculated and added on top.">
-                                <i class="fas fa-plus-circle text-primary"></i> Base Rate Mode (+13% VAT Added)
-                            </button>
-                        </div>
+                        <button type="button" class="btn-add-row-teal" id="btnAddCartRow">
+                            <i class="fas fa-plus"></i> + Add
+                        </button>
                     </div>
                 </div>
 
-                <!-- Dynamic Item Cards Stack Container (Populated dynamically via pos_engine.js) -->
-                <div id="itemsContainer"></div>
+                <!-- BOTTOM SPLIT -->
+                <div class="sales-bottom-split">
 
-                <!-- Bottom Add Item Strip -->
-                <div class="table-add-strip">
-                    <button type="button" class="btn-add-table-row" id="btnAddCartRow">
-                        <i class="fas fa-plus"></i> Add
-                    </button>
-                </div>
-            </div>
-
-            <!-- ======================= BOTTOM SECTION: SPLIT ======================= -->
-            <div class="hisaav-bottom-split">
-                
-                <!-- Bottom-Left: Deductions, Narration & Bill Terms -->
-                <div class="hisaav-notes-col">
-                    
-                    <!-- Trade-In Deduction Box -->
-                    <div class="hisaav-card p-3" id="posTradeInRow" style="display: none;">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <label class="hisaav-label text-danger mb-0" for="trade-in-input">
-                                <i class="fas fa-repeat me-1"></i> Trade-In / Phone Exchange Credit (कटौती Rs.)
-                            </label>
-                            <span class="text-muted font-mono fs-2xs" id="posTradeInTag"></span>
-                        </div>
-                        <div class="hisaav-input-wrapper">
-                            <input type="number" 
-                                   id="trade-in-input" 
-                                   class="hisaav-input font-mono text-danger fw-bold" 
-                                   value="0.00" 
-                                   placeholder="0.00">
-                            <button type="button" class="btn btn-link text-danger p-0 border-0 me-2 position-absolute end-0" id="posRemoveTradeInBtn" title="Detach trade-in">
-                                &times;
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Bill Narration -->
-                    <div class="hisaav-card p-3">
-                        <label class="hisaav-label" for="posBillNarration">Narration</label>
-                        <textarea id="posBillNarration" class="hisaav-textarea" placeholder="Enter remarks or transaction notes..."></textarea>
-                    </div>
-
-                    <!-- Bill Terms -->
-                    <div class="hisaav-card p-3">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <label class="hisaav-label mb-0" for="posBillTerms">Bill Terms</label>
-                            <small class="text-muted fs-3xs">*Will not be displayed on the Invoice</small>
-                        </div>
-                        <textarea id="posBillTerms" class="hisaav-textarea" placeholder="Internal audit or counter terms..."></textarea>
-                    </div>
-
-                </div>
-
-                <!-- Bottom-Right: Vertical Financial Summary Card -->
-                <div class="hisaav-summary-card">
-                    <div class="summary-card-title d-flex justify-content-between align-items-center">
-                        <span>Billing Summary</span>
-                        <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-mono" id="taxModeSummaryBadge" style="font-size: 9.5px; text-transform: uppercase;">
-                            MRP Mode (Tax Incl.)
-                        </span>
-                    </div>
-
-                    <!-- Vertical Stack of Financial Rows -->
-                    <div class="summary-list">
-                        <!-- Row 1: Sub Total -->
-                        <div class="summary-row">
-                            <span class="summary-label" id="posSubtotalLabel">Sub Total</span>
-                            <span class="summary-value" id="posSubtotalText">0.00</span>
-                        </div>
-
-                        <!-- Row 2: Discount Summary Row -->
-                        <div class="summary-row">
-                            <span class="summary-label">Discount</span>
-                            <span class="summary-value text-danger" id="posDiscountTotalText">0.00</span>
-                        </div>
-
-                        <!-- Interactive Bill Discount Controls (% vs Rs. + Dynamic Symbol + Savings Badge) -->
-                        <div class="bill-discount-control-card">
+                    <!-- Bottom Left: Trade-In + Narration / Bill Terms / Notes -->
+                    <div style="display: flex; flex-direction: column; gap: 12px;">
+                        <div class="clean-card" id="posTradeInRow" style="display: none; border-color: #fecdd3; background: #fff1f2;">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <span class="bill-disc-sublabel">
-                                    <i class="fas fa-tags text-primary me-1"></i> Bill Discount
-                                </span>
-                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 font-mono fs-2xs" id="billDiscountSavingsBadge">
-                                    -Rs. 0.00
-                                </span>
+                                <label class="sc-label text-danger mb-0" for="trade-in-input">
+                                    <i class="fas fa-repeat me-1"></i> Trade-In / Phone Exchange Credit (Rs.)
+                                </label>
+                                <span class="text-muted font-mono fs-2xs" id="posTradeInTag"></span>
+                            </div>
+                            <div class="sc-input-wrap">
+                                <input type="number" id="trade-in-input" class="sc-input font-mono text-danger fw-bold" value="0.00" step="0.01" min="0">
+                                <button type="button" class="btn-sc-clear" id="posRemoveTradeInBtn" title="Detach trade-in">&times;</button>
+                            </div>
+                        </div>
+
+                        <div class="clean-card">
+                            <div class="sc-form-group">
+                                <label class="sc-label" for="posBillNarration">Narration</label>
+                                <textarea id="posBillNarration" class="sc-textarea" placeholder="Enter bill narration or customer remarks..."></textarea>
+                            </div>
+
+                            <div class="sc-form-group">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="sc-label mb-0" for="posBillTerms">Bill Terms</label>
+                                    <small class="text-muted" style="font-size: 10px;">*Will not be displayed on the Invoice</small>
+                                </div>
+                                <textarea id="posBillTerms" class="sc-textarea" placeholder="Internal terms or warranty notes..."></textarea>
+                            </div>
+
+                            <div class="sc-form-group mb-0">
+                                <label class="sc-label" for="posBillNotes">Notes</label>
+                                <textarea id="posBillNotes" class="sc-textarea" placeholder="Additional internal notes..."></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bottom Right: Summary + Cash / Credit / Cheque + Create Bill -->
+                    <div class="clean-card">
+                        <div class="clean-card-title">
+                            <span>Sales Summary</span>
+                            <span class="badge bg-light text-dark border font-mono" id="taxModeSummaryBadge" style="font-size: 10px;">
+                                MRP Mode (Tax Incl.)
+                            </span>
+                        </div>
+
+                        <div class="summary-kv-row">
+                            <span class="summary-kv-label" id="posSubtotalLabel">Sub Total</span>
+                            <span class="summary-kv-value" id="posSubtotalText">0.00</span>
+                        </div>
+
+                        <div class="summary-kv-row">
+                            <span class="summary-kv-label">Discount</span>
+                            <span class="summary-kv-value text-danger" id="posDiscountTotalText">0.00</span>
+                        </div>
+
+                        <!-- Bill Discount Control -->
+                        <div class="bill-disc-strip">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span style="font-size: 11px; font-weight: 700; color: #475569;">Bill Discount</span>
+                                <span class="badge bg-danger bg-opacity-10 text-danger font-mono fs-2xs" id="billDiscountSavingsBadge">-Rs. 0.00</span>
                             </div>
                             <div class="d-flex align-items-center gap-1">
-                                <!-- Mode Toggle Segmented Buttons -->
                                 <div class="btn-group btn-group-sm bill-disc-toggle-group" role="group">
-                                    <button type="button" class="btn btn-sm btn-dark active font-mono py-0 px-2" id="btnDiscountModePercent" data-mode="PERCENTAGE" title="Percentage Discount (%)">%</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary font-mono py-0 px-2" id="btnDiscountModeFixed" data-mode="AMOUNT" title="Flat Cash Discount (Rs.)">Rs.</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary active font-mono py-0 px-2" id="btnDiscountModePercent" data-mode="PERCENTAGE">%</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary font-mono py-0 px-2" id="btnDiscountModeFixed" data-mode="AMOUNT">Rs.</button>
                                 </div>
-                                <!-- Input Box with Symbol Display -->
                                 <div class="input-group input-group-sm flex-grow-1">
-                                    <span class="input-group-text bg-light text-muted font-mono fs-2xs py-0 px-1.5" id="billDiscountSymbolDisplay">%</span>
-                                    <input type="number" 
-                                           id="posBillDiscountInput" 
-                                           class="form-control form-control-sm text-end font-mono fs-xs fw-bold" 
-                                           placeholder="0" 
-                                           value="0" 
-                                           min="0" 
+                                    <span class="input-group-text bg-white text-muted font-mono fs-2xs py-0 px-2" id="billDiscountSymbolDisplay">%</span>
+                                    <input type="number"
+                                           id="posBillDiscountInput"
+                                           class="form-control form-control-sm text-end font-mono fs-xs fw-bold"
+                                           placeholder="0"
+                                           value="0"
+                                           min="0"
                                            step="any"
                                            autocomplete="off">
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Row 3: Non-Taxable Amount -->
-                        <div class="summary-row">
-                            <span class="summary-label">Non-Tax</span>
-                            <span class="summary-value" id="posNonTaxableText">0.00</span>
+                        <div class="summary-kv-row">
+                            <span class="summary-kv-label">Non-Taxable Amount</span>
+                            <span class="summary-kv-value" id="posNonTaxableText">0.00</span>
                         </div>
 
-                        <!-- Row 4: Taxable Amount -->
-                        <div class="summary-row">
-                            <span class="summary-label">Taxable</span>
-                            <span class="summary-value" id="posTaxableText">0.00</span>
+                        <div class="summary-kv-row">
+                            <span class="summary-kv-label">Taxable Amount</span>
+                            <span class="summary-kv-value" id="posTaxableText">0.00</span>
                         </div>
 
-                        <!-- Row 5: Dedicated 13% VAT Highlight Row -->
-                        <div class="summary-row tax-row" id="posVatRow">
-                            <span class="summary-label" id="posVatLabel">Tax (13% VAT)</span>
-                            <span class="summary-value" id="posVatText">Rs. 0.00</span>
+                        <div class="summary-kv-row" id="posVatRow">
+                            <span class="summary-kv-label" id="posVatLabel">Tax (13% VAT)</span>
+                            <span class="summary-kv-value" style="color: var(--sc-teal-hover);" id="posVatText">Rs. 0.00</span>
                         </div>
 
-                        <!-- Trade-In Deduction Row -->
-                        <div class="summary-row trade-in-row" id="posTradeInSummaryRow" style="display: none;">
-                            <span class="summary-label text-danger">Trade-In Credit</span>
-                            <span class="summary-value text-danger" id="posTradeInText">-Rs. 0.00</span>
+                        <div class="summary-kv-row" id="posTradeInSummaryRow" style="display: none;">
+                            <span class="summary-kv-label text-danger">Trade-In Credit</span>
+                            <span class="summary-kv-value text-danger" id="posTradeInText">-Rs. 0.00</span>
                         </div>
-                    </div>
 
-                    <!-- Prominent Total Card -->
-                    <div class="total-box">
-                        <span class="total-label">Total</span>
-                        <span class="total-amount" id="posGrandTotalText">Rs. 0.00</span>
-                    </div>
+                        <div class="summary-total-banner">
+                            <span class="lbl">Total</span>
+                            <span class="val" id="posGrandTotalText">Rs. 0.00</span>
+                        </div>
 
-                    <!-- Full-Width Emerald Cash Payment Button -->
-                    <button type="button" class="btn-emerald-cash-checkout" id="posDirectCashCheckoutBtn">
-                        💵 CASH PAYMENT (नगद भुक्तानी) [F4]
-                    </button>
+                        <!-- Two-Column Cash | Credit Payment Split -->
+                        <div class="payment-split-grid">
+                            <div class="pay-box">
+                                <div class="pay-box-head">
+                                    <span>Cash</span>
+                                    <button type="button" class="btn-mini-fill" id="btnFullCashFill">Full [F4]</button>
+                                </div>
+                                <input type="number"
+                                       id="posCashAmountInput"
+                                       class="tbl-input font-mono text-end"
+                                       step="0.01"
+                                       min="0"
+                                       placeholder="0.00"
+                                       value="0.00">
+                            </div>
 
-                    <!-- Secondary Payment Splits -->
-                    <div class="payment-sub-split-grid">
-                        <button type="button" class="btn-sub-tender" id="posCreditPayBtn" title="Customer Udhaari">
-                            Credit (उधारो)
-                        </button>
-                        <button type="button" class="btn-sub-tender" id="posSplitPaymentBtn" title="Split / FonePay / QR [F8]">
-                            Split / QR [F8]
-                        </button>
+                            <div class="pay-box">
+                                <div class="pay-box-head">
+                                    <span>Credit</span>
+                                    <button type="button" class="btn-mini-fill" id="btnFullCreditFill">Full</button>
+                                </div>
+                                <input type="number"
+                                       id="posCreditAmountInput"
+                                       class="tbl-input font-mono text-end"
+                                       step="0.01"
+                                       min="0"
+                                       placeholder="0.00"
+                                       value="0.00">
+                            </div>
+                        </div>
+
+                        <!-- Pay By Cheque + Split / QR [F8] -->
+                        <div class="cheque-toggle-row">
+                            <div class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" id="posPayByChequeToggle">
+                                <label class="form-check-label fs-xs fw-bold text-dark" for="posPayByChequeToggle">
+                                    Pay By Cheque
+                                </label>
+                            </div>
+                            <button type="button" class="btn-pos-tool" id="posSplitPaymentBtn" title="FonePay / eSewa / Khalti / Card Split [F8]">
+                                <i class="fas fa-qrcode" style="color: var(--sc-teal);"></i> Split / QR [F8]
+                            </button>
+                        </div>
+
+                        <div id="chequeDetailsBox" class="cheque-details-box d-none">
+                            <div>
+                                <label class="sc-label" for="posChequeNoInput">Cheque No.</label>
+                                <input type="text" id="posChequeNoInput" class="tbl-input font-mono" placeholder="CHQ-000123">
+                            </div>
+                            <div>
+                                <label class="sc-label" for="posChequeDateInput">Cheque Date</label>
+                                <input type="date" id="posChequeDateInput" class="tbl-input font-mono">
+                            </div>
+                        </div>
+
+                        <!-- Cancel | Create Bill -->
+                        <div class="bottom-action-row">
+                            <button type="button" class="btn-cancel-bill" id="posCancelBillBtn">Cancel</button>
+                            <button type="button" class="btn-create-bill-teal" id="posCreateBillBtn">
+                                <i class="fas fa-check-circle me-1"></i> Create Bill
+                            </button>
+                        </div>
                     </div>
 
                 </div>
-
             </div>
-
         </div>
-
     </div>
-
 </div>
 
 <!-- =========================================================================
-     3. PRESERVED OPERATIONAL MODALS
+     OPERATIONAL MODALS
      ========================================================================= -->
+
+<!-- MODAL: DEDICATED QUICK-ADD CUSTOMER -->
+<div class="modal fade" id="addCustomerModal" tabindex="-1" aria-labelledby="addCustomerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden bg-white">
+            <form id="quickCustomerAddForm" action="{% url 'customers:customer_quick_create_api' %}" method="post">
+                {% csrf_token %}
+                <div class="modal-header text-white border-0 py-3" style="background-color: #0d9488;">
+                    <h5 class="modal-title fs-6 fw-bold text-white mb-0" id="addCustomerModalLabel">
+                        <i class="fas fa-user-plus me-2"></i> Add New Customer
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div id="quickCustomerErrorAlert" class="alert alert-danger py-2 px-3 fs-xs d-none mb-3"></div>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustName">Customer Name <span class="text-danger">*</span></label>
+                            <input type="text" name="name" id="quickCustName" class="form-control" placeholder="e.g. Ram Bahadur Thapa" required>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustPhone">Mobile Number <span class="text-danger">*</span></label>
+                            <input type="text" name="phone_number" id="quickCustPhone" class="form-control font-mono" placeholder="98XXXXXXXX" required>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustPan">PAN Number (Optional)</label>
+                            <input type="text" name="pan_number" id="quickCustPan" class="form-control font-mono" maxlength="15" placeholder="9-Digit PAN">
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustType">Customer Type</label>
+                            <select name="customer_type" id="quickCustType" class="form-select">
+                                <option value="RETAIL" selected>Retail Customer</option>
+                                <option value="WHOLESALE">Wholesale / B2B</option>
+                                <option value="VIP">VIP / Regular</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustCreditLimit">Credit Limit (Rs.)</label>
+                            <input type="number" name="credit_limit" id="quickCustCreditLimit" class="form-control font-mono" step="100" min="0" value="0.00">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fw-bold text-dark fs-xs" for="quickCustAddress">Address (Optional)</label>
+                            <input type="text" name="address" id="quickCustAddress" class="form-control" placeholder="e.g. New Road, Kathmandu">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-0">
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-pill" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm px-4 rounded-pill fw-bold text-white" id="quickCustSubmitBtn" style="background-color: #0d9488;">
+                        <i class="fas fa-check-circle me-1"></i> Save &amp; Select Customer
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: NON-BLOCKING MISSING IMEI NOTICE (ONLY FOR MOBILE SETS) -->
+<div class="modal fade" id="missingImeiNoticeModal" tabindex="-1" aria-labelledby="missingImeiNoticeModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-warning text-dark py-2 px-3 border-0">
+                <h6 class="modal-title fs-sm fw-bold mb-0" id="missingImeiNoticeModalLabel">
+                    <i class="fas fa-mobile-screen-button me-1"></i> Mobile Phone IMEI Missing (Optional)
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="fs-xs text-dark mb-2">
+                    The following mobile phone set(s) do not have an IMEI assigned yet:
+                </p>
+                <ul id="missingImeiPhoneList" class="fs-xs fw-bold text-danger ps-3 mb-3"></ul>
+                <p class="fs-xs text-muted mb-0">
+                    Entering IMEI helps track warranties and serial stock, but it is <strong>not mandatory</strong>. Would you like to enter IMEIs now or create the bill anyway?
+                </p>
+            </div>
+            <div class="modal-footer bg-light border-0 py-2 px-3 d-flex justify-content-between">
+                <button type="button" class="btn btn-outline-dark btn-sm px-3 rounded-pill fw-bold" id="enterImeisNowBtn" data-bs-dismiss="modal">
+                    <i class="fas fa-barcode me-1"></i> Enter IMEIs Now
+                </button>
+                <button type="button" class="btn btn-sm px-4 rounded-pill fw-bold text-white" id="proceedCreateBillWithoutImeiBtn" style="background-color: #0d9488;">
+                    Create Bill Anyway &rarr;
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- MODAL 1: SMART DUAL-IMEI SELECTOR MODAL -->
 <div class="modal fade" id="imeiCaptureModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg rounded-4">
-            <div class="modal-header bg-primary text-white py-2 px-3">
-                <h6 class="modal-title fs-sm fw-bold mb-0">
+            <div class="modal-header text-white py-2 px-3" style="background-color: #0d9488;">
+                <h6 class="modal-title fs-sm fw-bold mb-0 text-white">
                     <i class="fas fa-barcode me-1"></i> Select or Scan In-Stock IMEI
                 </h6>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
@@ -1302,21 +1529,21 @@ body {
                     </div>
                     <div>
                         <label class="form-label fs-xs fw-bold text-dark mb-1">
-                            Secondary IMEI 2: 
+                            Secondary IMEI 2:
                             <span class="badge bg-success bg-opacity-10 text-success fs-2xs ms-1">Auto-Filled from Stock</span>
                         </label>
-                        <input type="text" id="modalInputImei2" class="form-control font-mono fs-sm bg-white" placeholder="Auto-filled..." readonly>
+                        <input type="text" id="modalInputImei2" class="form-control font-mono fs-sm bg-white" placeholder="Optional IMEI 2...">
                     </div>
                 </div>
             </div>
             <div class="modal-footer bg-light py-2 px-3 d-flex justify-content-between">
                 <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-pill" data-bs-dismiss="modal">Cancel</button>
                 <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-warning btn-sm px-3 rounded-pill fw-bold d-none" id="skipImeiModalBtn" title="Sell Handset without Serial/IMEI in Backlog Mode">
-                        <i class="fas fa-forward me-1"></i> Skip IMEI (Backlog)
+                    <button type="button" class="btn btn-outline-warning btn-sm px-3 rounded-pill fw-bold d-none" id="skipImeiModalBtn">
+                        <i class="fas fa-forward me-1"></i> Skip IMEI
                     </button>
-                    <button type="button" class="btn btn-primary btn-sm px-4 rounded-pill fw-bold" id="confirmImeiModalBtn">
-                        Add to Bill &rarr;
+                    <button type="button" class="btn btn-sm px-4 rounded-pill fw-bold text-white" id="confirmImeiModalBtn" style="background-color: #0d9488;">
+                        Save IMEI &rarr;
                     </button>
                 </div>
             </div>
@@ -1336,7 +1563,7 @@ body {
                         <small class="text-dark-50 fs-2xs">Search active trade-in inspection voucher to apply credit deduction</small>
                     </div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-3 bg-light">
                 <div class="card border-0 shadow-xs rounded-3 p-3 bg-white mb-3">
@@ -1345,10 +1572,10 @@ body {
                     </label>
                     <div class="input-group input-group-sm">
                         <span class="input-group-text bg-light border"><i class="fas fa-ticket-simple text-muted"></i></span>
-                        <input type="text" 
-                               id="tradeInVoucherSearchInput" 
-                               class="form-control border font-mono" 
-                               placeholder="Search Voucher # (e.g. EXC-MAIN-...), Customer Phone, or IMEI..." 
+                        <input type="text"
+                               id="tradeInVoucherSearchInput"
+                               class="form-control border font-mono"
+                               placeholder="Search Voucher # (e.g. EXC-MAIN-...), Customer Phone, or IMEI..."
                                autocomplete="off">
                         <button type="button" class="btn btn-outline-secondary" id="clearTradeInSearchBtn" style="display: none;">
                             <i class="fas fa-times"></i>
@@ -1411,20 +1638,17 @@ body {
     </div>
 </div>
 
-<!-- =========================================================================
-     MODAL 3: 80mm THERMAL RECEIPT SLIP POPUP MODAL (DYNAMIC SALES VS ESTIMATE)
-     ========================================================================= -->
+<!-- MODAL 3: 80mm THERMAL RECEIPT SLIP POPUP MODAL -->
 <div class="modal fade" id="receiptModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
-            <!-- Modal Header (Dynamic Title: Sales Bill vs Estimation Slip) -->
             <div class="modal-header bg-dark text-white py-2 px-3 d-flex justify-content-between align-items-center">
                 <h6 class="modal-title fs-sm fw-bold mb-0 text-white" id="recModalTitle">
                     <i class="fas fa-file-invoice text-success me-1"></i> Sales Bill / Tax Invoice
                 </h6>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" id="closeReceiptBtn" aria-label="Close"></button>
             </div>
-            
+
             <div class="modal-body p-3 bg-light text-center">
                 <div class="thermal-receipt-preview text-start" id="thermalReceiptContent" style="width: 290px; margin: 0 auto; background: #fff; padding: 14px; border: 1px dashed #cbd5e1; font-family: monospace; font-size: 11px;">
                     <div class="text-center fw-bold fs-6">{{ COMPANY_NAME|upper }}</div>
@@ -1435,8 +1659,7 @@ body {
                     {% if config.pan_number or SYS_CONFIG.pan_number %}
                     <div class="text-center" style="font-size: 9px;">PAN: {{ config.pan_number|default:SYS_CONFIG.pan_number }}</div>
                     {% endif %}
-                    
-                    <!-- Dynamic Receipt Slip Header Banner -->
+
                     <div style="border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 3px 0; margin: 5px 0;" class="text-center fw-bold" id="recBillHeaderBanner">
                         <span id="recBillTitle">*** TAX INVOICE / SALES BILL ***</span>
                     </div>
@@ -1444,9 +1667,8 @@ body {
                     <div>Slip No : <strong id="recSlipNo">INV-000000</strong></div>
                     <div>Date    : <span id="recBillDate">{{ CURRENT_BS_DATE_EN|default:"" }} BS</span></div>
                     <div>Customer: <span id="recCustomer">Walk-in Customer</span></div>
-                    
+
                     <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
-                    <!-- Dynamic Line Items Container -->
                     <div id="recItemsContainer"></div>
                     <div style="border-top: 1px dashed #000; margin: 4px 0;"></div>
 
@@ -1477,8 +1699,7 @@ body {
                 <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-pill" data-bs-dismiss="modal" id="finishReceiptBtn">
                     Next Bill
                 </button>
-                <!-- Dedicated Print Button Bound Directly to Thermal Print Controller -->
-                <button type="button" class="btn btn-primary btn-sm px-4 rounded-pill fw-bold shadow-sm" id="printThermalReceiptModalBtn" data-print-url="">
+                <button type="button" class="btn btn-sm px-4 rounded-pill fw-bold shadow-sm text-white" id="printThermalReceiptModalBtn" data-print-url="" style="background-color: #0d9488;">
                     <i class="fas fa-print me-1"></i> Print Slip
                 </button>
             </div>
@@ -1497,15 +1718,15 @@ body {
             <div class="modal-body p-4 text-center">
                 <p class="fs-xs text-muted mb-3" id="posPinModalReasonText">Supervisor authorization PIN is required.</p>
                 <div class="mb-3">
-                    <input type="password" id="posManagerPinInput" 
-                           class="form-control form-control-lg text-center font-mono fw-bold fs-4" 
+                    <input type="password" id="posManagerPinInput"
+                           class="form-control form-control-lg text-center font-mono fw-bold fs-4"
                            placeholder="••••" maxlength="6" autocomplete="new-password">
                 </div>
                 <div id="posPinErrorAlert" class="alert alert-danger p-2 fs-2xs d-none mb-0"></div>
             </div>
             <div class="modal-footer bg-light border-0 py-2 d-flex justify-content-between">
                 <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-pill" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm px-4 rounded-pill fw-bold" id="submitManagerPinBtn">Authorize</button>
+                <button type="button" class="btn btn-sm px-4 rounded-pill fw-bold text-white" id="submitManagerPinBtn" style="background-color: #0d9488;">Authorize</button>
             </div>
         </div>
     </div>
@@ -1522,7 +1743,7 @@ body {
             <div class="modal-body p-0 position-relative" style="min-height: 320px; background: #000;">
                 <video id="posCameraFeedVideo" style="width: 100%; height: 320px; object-fit: cover;" playsinline autoplay muted></video>
                 <div class="position-absolute bottom-0 start-0 end-0 p-3 d-flex justify-content-center gap-2 z-3">
-                    <label class="btn btn-primary btn-sm rounded-pill px-3 py-1 fs-xs fw-bold shadow-sm" style="cursor: pointer;">
+                    <label class="btn btn-sm rounded-pill px-3 py-1 fs-xs fw-bold shadow-sm text-white" style="cursor: pointer; background-color: #0d9488;">
                         <i class="fas fa-image me-1"></i> Pick Box Picture
                         <input type="file" id="posModalImageFileInput" accept="image/*" style="display: none;">
                     </label>
@@ -1549,220 +1770,13 @@ body {
 {% endblock %}
 
 {% block extra_scripts %}
-<!-- Hardware & POS Client Scripts with Dedicated Thermal Printer Inclusion -->
 <script src="{% static 'js/barcode_scanner_listener.js' %}"></script>
 <script src="{% static 'js/camera_barcode_scanner.js' %}"></script>
 <script src="{% static 'js/thermal_printer.js' %}"></script>
 <script src="{% static 'js/pos_engine.js' %}"></script>
 
 <script>
-/**
- * Hisaav Layout Integration & UI Helper Bindings
- * Note: All core datepicker events, auto-selection, fiscal year checks, and calendar dismissals
- * are centralized authoritatively inside static/js/pos_engine.js.
- */
 document.addEventListener('DOMContentLoaded', () => {
-    // -------------------------------------------------------------
-    // 0. Segmented Tax Mode Toggle (MRP vs. Base Rate) Event Binding
-    // -------------------------------------------------------------
-    const btnTaxModeInclusive = document.getElementById('btnTaxModeInclusive');
-    const btnTaxModeExclusive = document.getElementById('btnTaxModeExclusive');
-    const taxModeSummaryBadge = document.getElementById('taxModeSummaryBadge');
-    const posSubtotalLabel = document.getElementById('posSubtotalLabel');
-    const posVatLabel = document.getElementById('posVatLabel');
-
-    function applyTaxModeUI(mode) {
-        if (mode === 'EXCLUSIVE') {
-            if (btnTaxModeInclusive) btnTaxModeInclusive.classList.remove('active');
-            if (btnTaxModeExclusive) btnTaxModeExclusive.classList.add('active');
-            if (taxModeSummaryBadge) {
-                taxModeSummaryBadge.textContent = 'Base Rate (+13% VAT)';
-                taxModeSummaryBadge.className = 'badge bg-warning bg-opacity-10 text-warning-emphasis border border-warning border-opacity-25 font-mono';
-            }
-            if (posSubtotalLabel) posSubtotalLabel.textContent = 'Sub Total (Base)';
-            if (posVatLabel) posVatLabel.textContent = 'Tax (+13% Added)';
-        } else {
-            if (btnTaxModeExclusive) btnTaxModeExclusive.classList.remove('active');
-            if (btnTaxModeInclusive) btnTaxModeInclusive.classList.add('active');
-            if (taxModeSummaryBadge) {
-                taxModeSummaryBadge.textContent = 'MRP Mode (Tax Incl.)';
-                taxModeSummaryBadge.className = 'badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 font-mono';
-            }
-            if (posSubtotalLabel) posSubtotalLabel.textContent = 'Sub Total';
-            if (posVatLabel) posVatLabel.textContent = 'Tax (13% VAT)';
-        }
-    }
-
-    if (btnTaxModeInclusive) {
-        btnTaxModeInclusive.addEventListener('click', (e) => {
-            e.preventDefault();
-            applyTaxModeUI('INCLUSIVE');
-            if (window.smartPos && typeof window.smartPos.setTaxPricingMode === 'function') {
-                window.smartPos.setTaxPricingMode('INCLUSIVE');
-            } else if (window.smartPos && window.smartPos.cart && typeof window.smartPos.cart.setTaxPricingMode === 'function') {
-                window.smartPos.cart.setTaxPricingMode('INCLUSIVE');
-            }
-        });
-    }
-
-    if (btnTaxModeExclusive) {
-        btnTaxModeExclusive.addEventListener('click', (e) => {
-            e.preventDefault();
-            applyTaxModeUI('EXCLUSIVE');
-            if (window.smartPos && typeof window.smartPos.setTaxPricingMode === 'function') {
-                window.smartPos.setTaxPricingMode('EXCLUSIVE');
-            } else if (window.smartPos && window.smartPos.cart && typeof window.smartPos.cart.setTaxPricingMode === 'function') {
-                window.smartPos.cart.setTaxPricingMode('EXCLUSIVE');
-            }
-        });
-    }
-
-    // -------------------------------------------------------------
-    // 1. One-Click Clear Buttons for Patron Fields
-    // -------------------------------------------------------------
-    const clearNameBtn = document.getElementById('clearCustomerNameBtn');
-    const custNameInput = document.getElementById('posCustomerInput');
-    const custIdInput = document.getElementById('posCustomerId');
-    if (clearNameBtn && custNameInput) {
-        clearNameBtn.addEventListener('click', () => {
-            custNameInput.value = '';
-            if (custIdInput) custIdInput.value = '';
-            custNameInput.focus();
-            if (window.smartPos && window.smartPos.customerManager) {
-                window.smartPos.customerManager.clearCustomer(false);
-            }
-        });
-    }
-
-    const clearPanBtn = document.getElementById('clearCustomerPanBtn');
-    const custPanInput = document.getElementById('posCustomerPanInput');
-    if (clearPanBtn && custPanInput) {
-        clearPanBtn.addEventListener('click', () => {
-            custPanInput.value = '';
-            if (window.smartPos && window.smartPos.cart) {
-                window.smartPos.cart.customerPan = '';
-            }
-        });
-    }
-
-    const clearMobileBtn = document.getElementById('clearCustomerMobileBtn');
-    const custMobileInput = document.getElementById('posCustomerMobileInput');
-    if (clearMobileBtn && custMobileInput) {
-        clearMobileBtn.addEventListener('click', () => {
-            custMobileInput.value = '';
-            if (window.smartPos && window.smartPos.cart) {
-                window.smartPos.cart.customerPhone = '';
-            }
-        });
-    }
-
-    if (custPanInput) {
-        custPanInput.addEventListener('input', (e) => {
-            if (window.smartPos && window.smartPos.cart) {
-                window.smartPos.cart.customerPan = e.target.value.trim();
-            }
-        });
-    }
-
-    if (custMobileInput) {
-        custMobileInput.addEventListener('input', (e) => {
-            if (window.smartPos && window.smartPos.cart) {
-                window.smartPos.cart.customerPhone = e.target.value.trim();
-            }
-        });
-    }
-
-    if (custNameInput) {
-        custNameInput.addEventListener('input', (e) => {
-            if (custIdInput) {
-                if (window.smartPos && window.smartPos.customerManager && window.smartPos.customerManager.selectedCustomer) {
-                    if (window.smartPos.customerManager.selectedCustomer.name !== e.target.value) {
-                        custIdInput.value = '';
-                        window.smartPos.customerManager.selectedCustomer = null;
-                        if (window.smartPos.cart) window.smartPos.cart.clearCustomer();
-                    }
-                } else {
-                    custIdInput.value = '';
-                }
-            }
-        });
-    }
-
-    // -------------------------------------------------------------
-    // 2. Quick 'Walk-in' Click Trigger
-    // -------------------------------------------------------------
-    const quickWalkInBtn = document.getElementById('quickWalkInCustomerBtn');
-    if (quickWalkInBtn) {
-        quickWalkInBtn.addEventListener('click', () => {
-            if (custNameInput) custNameInput.value = 'Walk-in Customer';
-            if (custPanInput) custPanInput.value = '-';
-            if (custMobileInput) custMobileInput.value = '-';
-            if (custIdInput) custIdInput.value = '';
-            if (window.smartPos && window.smartPos.customerManager) {
-                window.smartPos.customerManager.setWalkInCustomer();
-            }
-        });
-    }
-
-    // -------------------------------------------------------------
-    // 3. Hotkeys [F4] Cash, [F6] Exchange, [F7] Repair, [F8] Split Modal, [F9] Hold, [F10] Recall
-    // -------------------------------------------------------------
-    window.addEventListener('keydown', (e) => {
-        if (e.key === 'F4') {
-            e.preventDefault();
-            if (window.smartPos && window.smartPos.checkout) {
-                window.smartPos.checkout.processDirectCash();
-            } else {
-                const cashBtn = document.getElementById('posDirectCashCheckoutBtn');
-                if (cashBtn) cashBtn.click();
-            }
-        } else if (e.key === 'F6') {
-            e.preventDefault();
-            const excBtn = document.getElementById('attachTradeInPromptBtn');
-            if (excBtn) excBtn.click();
-        } else if (e.key === 'F7') {
-            e.preventDefault();
-            const repBtn = document.getElementById('attachRepairPromptBtn');
-            if (repBtn) repBtn.click();
-        } else if (e.key === 'F8') {
-            e.preventDefault();
-            if (window.smartPos && typeof window.smartPos.openSplitPaymentModal === 'function') {
-                window.smartPos.openSplitPaymentModal();
-            } else {
-                const splitBtn = document.getElementById('posSplitPaymentBtn');
-                if (splitBtn) splitBtn.click();
-            }
-        } else if (e.key === 'F9') {
-            e.preventDefault();
-            if (window.smartPos && window.smartPos.holdCartManager) {
-                window.smartPos.holdCartManager.holdCurrentCart();
-            }
-        } else if (e.key === 'F10') {
-            e.preventDefault();
-            if (window.smartPos && window.smartPos.holdCartManager) {
-                window.smartPos.holdCartManager.openRecallModal();
-            }
-        }
-    });
-
-    // -------------------------------------------------------------
-    // 4. Split & Recall Action Triggers
-    // -------------------------------------------------------------
-    const splitBtn = document.getElementById('posSplitPaymentBtn');
-    if (splitBtn) {
-        splitBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            if (window.smartPos && typeof window.smartPos.openSplitPaymentModal === 'function') {
-                window.smartPos.openSplitPaymentModal();
-            } else {
-                const splitModal = document.getElementById('splitPaymentModal');
-                if (splitModal && typeof bootstrap !== 'undefined') {
-                    bootstrap.Modal.getOrCreateInstance(splitModal).show();
-                }
-            }
-        });
-    }
-
     const recallBtn = document.getElementById('posRecallHeldCartsBtn');
     if (recallBtn) {
         recallBtn.addEventListener('click', () => {

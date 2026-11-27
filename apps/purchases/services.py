@@ -25,6 +25,7 @@ from apps.accounting.models import AccountingFiscalYear
 
 logger = logging.getLogger(__name__)
 
+
 # =============================================================================
 # GENERAL LEDGER DISPATCHER BRIDGES (STRICT TRANSACTIONAL INTEGRITY)
 # =============================================================================
@@ -107,6 +108,7 @@ def _post_purchase_return_direct(purchase_return: PurchaseReturn, user=None):
         auto_post=True
     )
 
+
 try:
     import apps.accounting.services.auto_posting as _ap_mod
     if not hasattr(_ap_mod, 'post_grn_journal'):
@@ -116,6 +118,7 @@ try:
         _ap_mod.post_purchase_return_journal = _post_purchase_return_direct
 except Exception:
     pass
+
 
 # =============================================================================
 # PURCHASE & GRN SERVICE ENGINE
@@ -184,7 +187,10 @@ class PurchaseService:
     def process_grn_approval_and_stock_in(
         cls,
         grn: GoodsReceivedNote,
-        user=None
+        user=None,
+        payment_mode: Optional[str] = None,
+        cheque_no: Optional[str] = None,
+        cheque_date: Optional[date] = None
     ) -> GoodsReceivedNote:
         if grn.status == 'RECEIVED':
             raise ValidationError("This GRN voucher has already been verified and received.")
@@ -196,13 +202,31 @@ class PurchaseService:
         cls._harmonize_grn_dates(grn)
         cls._validate_grn_lines(grn, items)
 
+        # Resolve payment mode / cheque metadata from args or transient grn attributes
+        eff_payment_mode = payment_mode or getattr(grn, 'payment_mode', None)
+        eff_cheque_no = cheque_no or getattr(grn, 'cheque_no', None)
+        eff_cheque_date = cheque_date or getattr(grn, 'cheque_date', None)
+
+        if eff_payment_mode:
+            grn.payment_mode = eff_payment_mode
+        if eff_cheque_no:
+            grn.cheque_no = eff_cheque_no
+        if eff_cheque_date:
+            grn.cheque_date = eff_cheque_date
+
         cls._calculate_and_apply_financials_and_stock(
             grn=grn,
             items=items,
             user=user
         )
 
-        cls._post_supplier_ledger(grn=grn, user=user)
+        cls._post_supplier_ledger(
+            grn=grn,
+            user=user,
+            payment_mode=eff_payment_mode,
+            cheque_no=eff_cheque_no,
+            cheque_date=eff_cheque_date
+        )
         cls._post_gl_journal(grn=grn, user=user)
 
         return grn
@@ -258,68 +282,18 @@ class PurchaseService:
         old_ad = grn.bill_date
         old_bs = grn.bill_date_bs
 
-        # 1. Update GoodsReceivedNote record
         grn.bill_date = target_ad
         grn.bill_date_bs = target_bs
         grn.fiscal_year = target_fy
         grn.save(update_fields=['bill_date', 'bill_date_bs', 'fiscal_year', 'updated_at'])
 
         if grn.status == 'RECEIVED':
-            # Recalculate consignment totals
-            grn.recalculate_financials(save=True)
-
-            date_changed = (old_ad != target_ad or old_bs != target_bs)
-            if date_changed:
-                # 2. Update linked JournalEntry in apps.accounting.models
-                from apps.accounting.models import JournalEntry
-                JournalEntry.objects.filter(
-                    Q(source_module='PURCHASE_GRN', source_id=str(grn.id)) |
-                    Q(voucher_type='PURCHASE', reference_document=grn.grn_number)
-                ).update(
-                    entry_date=target_ad,
-                    entry_date_bs=target_bs,
-                    fiscal_year=target_fy,
-                    updated_at=timezone.now()
-                )
-
-                # 3. Update linked SupplierUdhaariLedger entries
-                SupplierUdhaariLedger.objects.filter(
-                    supplier=grn.supplier,
-                    reference_number=grn.grn_number
-                ).update(
-                    entry_date=target_ad,
-                    entry_date_bs=target_bs,
-                    updated_at=timezone.now()
-                )
-                SupplierUdhaariLedger.objects.filter(
-                    supplier=grn.supplier,
-                    reference_number=f"PMT-{grn.grn_number}"
-                ).update(
-                    entry_date=target_ad,
-                    entry_date_bs=target_bs,
-                    updated_at=timezone.now()
-                )
-
-                # 4. Update ProductBatch and ItemInstance purchase dates
-                ProductBatch.objects.filter(
-                    grn_reference=grn.grn_number,
-                    branch=grn.branch
-                ).update(
-                    purchase_date=target_ad,
-                    updated_at=timezone.now()
-                )
-
-                ItemInstance.objects.filter(
-                    purchase_reference=grn.grn_number,
-                    branch=grn.branch
-                ).update(
-                    purchase_date=target_ad,
-                    updated_at=timezone.now()
-                )
-
-                # 5. Re-reconcile supplier balance
-                if grn.supplier:
-                    grn.supplier.recalculate_balance_from_ledger(save=True)
+            cls.resync_received_grn(
+                grn=grn,
+                old_bill_date=old_ad,
+                old_bill_date_bs=old_bs,
+                user=user
+            )
 
         AuditLog.objects.create(
             user=user,
@@ -338,6 +312,336 @@ class PurchaseService:
                 'status': grn.status
             }
         )
+
+        return grn
+
+    @classmethod
+    @transaction.atomic
+    def resync_received_grn(
+        cls,
+        grn: GoodsReceivedNote,
+        old_qty_by_product: Optional[Dict[int, Decimal]] = None,
+        old_supplier_id: Optional[int] = None,
+        old_bill_date: Optional[date] = None,
+        old_bill_date_bs: Optional[str] = None,
+        old_paid_amount: Optional[Decimal] = None,
+        old_net_total: Optional[Decimal] = None,
+        old_vat_amount: Optional[Decimal] = None,
+        old_landed_cost: Optional[Decimal] = None,
+        payment_mode: Optional[str] = None,
+        cheque_no: Optional[str] = None,
+        cheque_date: Optional[date] = None,
+        user=None
+    ) -> GoodsReceivedNote:
+        """
+        Non-destructively re-synchronizes an already-RECEIVED GRN after edits to:
+        - Line items / quantities / product models (adjusts stock delta without duplicating stock)
+        - Discounts / overheads / VAT mode (updates ProductBatch & unsold ItemInstance landed costs)
+        - paid_amount (including resetting erroneous Spot Paid to 0.00) or Cash vs Cheque mode
+        - Supplier or Bill Date
+        Preserves all audit rows without deleting historical records.
+        """
+        if grn.status != 'RECEIVED':
+            raise ValidationError(f"GRN {grn.grn_number} is not in RECEIVED status.")
+
+        cls._harmonize_grn_dates(grn)
+        active_items = list(grn.items.select_related('product', 'product__base_unit', 'unit_conversion').all())
+        if not active_items:
+            raise ValidationError("Cannot save a RECEIVED GRN without at least one line item.")
+
+        cls._validate_grn_lines(grn, active_items)
+        grn.recalculate_financials(save=True)
+
+        # 1. Reconcile physical stock deltas per product (zero duplicate stock)
+        if old_qty_by_product is not None:
+            new_qty_by_product: Dict[int, Decimal] = {}
+            for itm in active_items:
+                q_val = itm.base_unit_quantity or itm.purchased_quantity or Decimal('0.000')
+                new_qty_by_product[itm.product_id] = (
+                    new_qty_by_product.get(itm.product_id, Decimal('0.000')) + q_val
+                )
+
+            for prod_id in (set(old_qty_by_product.keys()) | set(new_qty_by_product.keys())):
+                old_q = old_qty_by_product.get(prod_id, Decimal('0.000'))
+                new_q = new_qty_by_product.get(prod_id, Decimal('0.000'))
+                delta = (new_q - old_q).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+
+                if delta != Decimal('0.000'):
+                    prod_obj = Product.objects.get(pk=prod_id)
+                    InventoryService.adjust_stock(
+                        product=prod_obj,
+                        branch=grn.branch,
+                        quantity_delta=delta,
+                        movement_type='PURCHASE' if delta > Decimal('0.000') else 'ADJUSTMENT_SUB',
+                        reference_doc=grn.grn_number,
+                        remarks=f"GRN Edit Stock Re-sync ({grn.grn_number}): {old_q} -> {new_q}",
+                        user=user,
+                        allow_negative=True
+                    )
+
+                    batch_qs = ProductBatch.objects.filter(
+                        grn_reference=grn.grn_number,
+                        product=prod_obj,
+                        branch=grn.branch
+                    ).order_by('-id')
+
+                    if batch_qs.exists():
+                        b_obj = batch_qs.first()
+                        b_obj.quantity_received = max(Decimal('0.000'), new_q)
+                        b_obj.quantity_remaining = max(Decimal('0.000'), (b_obj.quantity_remaining or Decimal('0.000')) + delta)
+                        b_obj.is_depleted = (b_obj.quantity_remaining <= Decimal('0.000'))
+                        b_obj.save(update_fields=['quantity_received', 'quantity_remaining', 'is_depleted', 'updated_at'])
+                    elif new_q > Decimal('0.000'):
+                        ProductBatch.objects.create(
+                            batch_number=f"BATCH-{grn.grn_number}-{prod_obj.id}",
+                            product=prod_obj,
+                            branch=grn.branch,
+                            purchase_date=grn.bill_date,
+                            cost_price=prod_obj.purchase_price or Decimal('0.00'),
+                            selling_price=prod_obj.selling_price or Decimal('0.00'),
+                            quantity_received=new_q,
+                            quantity_remaining=new_q,
+                            supplier_name=grn.supplier.company_name,
+                            grn_reference=grn.grn_number
+                        )
+
+        # 2. Sync Product cost/MRP, ProductBatch, unsold ItemInstances, and any newly scanned IMEIs
+        for itm in active_items:
+            p = itm.product
+            if itm.unit_landed_cost and itm.unit_landed_cost > Decimal('0.00'):
+                p.purchase_price = itm.unit_landed_cost
+                if itm.new_selling_price and itm.new_selling_price > Decimal('0.00'):
+                    p.selling_price = itm.new_selling_price
+                p.save(update_fields=['purchase_price', 'selling_price', 'updated_at'])
+
+                ProductBatch.objects.filter(
+                    grn_reference=grn.grn_number,
+                    product=p,
+                    branch=grn.branch
+                ).update(
+                    cost_price=itm.unit_landed_cost,
+                    purchase_date=grn.bill_date,
+                    supplier_name=grn.supplier.company_name,
+                    updated_at=timezone.now()
+                )
+
+                ItemInstance.objects.filter(
+                    purchase_reference=grn.grn_number,
+                    product=p,
+                    branch=grn.branch,
+                    status='IN_STOCK'
+                ).update(
+                    landed_cost=itm.unit_landed_cost,
+                    purchase_date=grn.bill_date,
+                    supplier_name=grn.supplier.company_name,
+                    updated_at=timezone.now()
+                )
+            else:
+                ProductBatch.objects.filter(
+                    grn_reference=grn.grn_number,
+                    product=p,
+                    branch=grn.branch
+                ).update(
+                    purchase_date=grn.bill_date,
+                    supplier_name=grn.supplier.company_name,
+                    updated_at=timezone.now()
+                )
+                ItemInstance.objects.filter(
+                    purchase_reference=grn.grn_number,
+                    product=p,
+                    branch=grn.branch
+                ).update(
+                    purchase_date=grn.bill_date,
+                    supplier_name=grn.supplier.company_name,
+                    updated_at=timezone.now()
+                )
+
+            if (p.requires_imei_tracking or p.requires_serial_tracking) and (itm.scanned_imei_list or '').strip():
+                batch_id = itm.batch_number or f"BATCH-{grn.grn_number}-{p.id}"
+                cls._register_imei_instances(grn=grn, item=itm, product=p, batch_id=batch_id)
+
+        # 3. Non-destructive SupplierUdhaariLedger re-sync
+        eff_payment_mode = payment_mode or getattr(grn, 'payment_mode', None)
+        eff_cheque_no = cheque_no or getattr(grn, 'cheque_no', None)
+        eff_cheque_date = cheque_date or getattr(grn, 'cheque_date', None)
+
+        new_paid_amount = (grn.paid_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+        new_net_total = (grn.net_total_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+        new_due = (grn.due_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+
+        bill_ledger_qs = SupplierUdhaariLedger.objects.filter(
+            transaction_type='PURCHASE_BILL',
+            reference_number=grn.grn_number
+        ).order_by('id')
+
+        if bill_ledger_qs.exists():
+            bill_entry = bill_ledger_qs.first()
+            bill_entry.supplier = grn.supplier
+            bill_entry.amount = new_net_total
+            bill_entry.entry_date = grn.bill_date
+            bill_entry.entry_date_bs = grn.bill_date_bs
+            bill_entry.resulting_balance = (bill_entry.previous_balance or Decimal('0.00')) + new_net_total
+            bill_entry.remarks = (
+                f"Inward Consignment ({grn.bill_date_bs or grn.bill_date}). "
+                f"Bill No: {grn.supplier_bill_no} "
+                f"(Gross: Rs. {grn.gross_amount:,.2f}, Taxable: Rs. {grn.taxable_amount:,.2f}, "
+                f"VAT: Rs. {grn.vat_amount:,.2f}, Total: Rs. {new_net_total:,.2f})"
+            )
+            bill_entry.save(update_fields=[
+                'supplier', 'amount', 'entry_date', 'entry_date_bs',
+                'resulting_balance', 'remarks', 'updated_at'
+            ])
+        else:
+            prev_b = grn.supplier.current_balance or Decimal('0.00')
+            SupplierUdhaariLedger.objects.create(
+                supplier=grn.supplier,
+                branch=grn.branch,
+                transaction_type='PURCHASE_BILL',
+                amount=new_net_total,
+                previous_balance=prev_b,
+                resulting_balance=prev_b + new_net_total,
+                payment_mode='OTHER',
+                reference_number=grn.grn_number,
+                entry_date=grn.bill_date,
+                entry_date_bs=grn.bill_date_bs,
+                recorded_by=user,
+                remarks=f"Inward Consignment ({grn.bill_date_bs or grn.bill_date}). Bill No: {grn.supplier_bill_no}"
+            )
+
+        pmt_ledger_qs = SupplierUdhaariLedger.objects.filter(
+            transaction_type='PAYMENT'
+        ).filter(
+            Q(reference_number=f"PMT-{grn.grn_number}") |
+            Q(remarks__icontains=grn.grn_number)
+        ).order_by('id')
+
+        is_cheque = (str(eff_payment_mode or '').upper().strip() == 'CHEQUE')
+        resolved_mode = 'CHEQUE' if is_cheque else (
+            str(eff_payment_mode).upper().strip() if eff_payment_mode else 'CASH'
+        )
+        pmt_ref = eff_cheque_no if (is_cheque and eff_cheque_no) else f"PMT-{grn.grn_number}"
+        cheque_note = f" | Cheque No: {eff_cheque_no}" if (is_cheque and eff_cheque_no) else ""
+
+        if new_paid_amount > Decimal('0.00'):
+            if pmt_ledger_qs.exists():
+                pmt_entry = pmt_ledger_qs.first()
+                if not eff_payment_mode and pmt_entry.payment_mode:
+                    resolved_mode = pmt_entry.payment_mode
+                pmt_entry.supplier = grn.supplier
+                pmt_entry.amount = new_paid_amount
+                pmt_entry.entry_date = grn.bill_date
+                pmt_entry.entry_date_bs = grn.bill_date_bs
+                pmt_entry.payment_mode = resolved_mode
+                if is_cheque:
+                    pmt_entry.reference_number = pmt_ref
+                    pmt_entry.cheque_date = eff_cheque_date
+                    pmt_entry.cheque_cleared = False
+                pmt_entry.remarks = (
+                    f"Spot payment on GRN {grn.grn_number} "
+                    f"(Bill: {grn.supplier_bill_no}) via {resolved_mode}{cheque_note}."
+                )
+                pmt_entry.save(update_fields=[
+                    'supplier', 'amount', 'entry_date', 'entry_date_bs',
+                    'payment_mode', 'reference_number', 'cheque_date',
+                    'cheque_cleared', 'remarks', 'updated_at'
+                ])
+            else:
+                SupplierUdhaariLedger.objects.create(
+                    supplier=grn.supplier,
+                    branch=grn.branch,
+                    transaction_type='PAYMENT',
+                    amount=new_paid_amount,
+                    previous_balance=new_net_total,
+                    resulting_balance=new_due,
+                    payment_mode=resolved_mode,
+                    reference_number=pmt_ref,
+                    entry_date=grn.bill_date,
+                    entry_date_bs=grn.bill_date_bs,
+                    cheque_date=eff_cheque_date if is_cheque else None,
+                    cheque_cleared=False if is_cheque else True,
+                    recorded_by=user,
+                    remarks=(
+                        f"Spot payment on GRN {grn.grn_number} "
+                        f"(Bill: {grn.supplier_bill_no}) via {resolved_mode}{cheque_note}."
+                    )
+                )
+        elif pmt_ledger_qs.exists():
+            # Preserve existing ledger row without deleting data; zero out amount
+            for pmt_entry in pmt_ledger_qs:
+                pmt_entry.supplier = grn.supplier
+                pmt_entry.amount = Decimal('0.00')
+                pmt_entry.entry_date = grn.bill_date
+                pmt_entry.entry_date_bs = grn.bill_date_bs
+                pmt_entry.remarks = (
+                    f"[SPOT PAYMENT RESET TO 0.00 ON GRN EDIT] {grn.grn_number} "
+                    f"(Bill: {grn.supplier_bill_no})."
+                )
+                pmt_entry.save(update_fields=[
+                    'supplier', 'amount', 'entry_date', 'entry_date_bs', 'remarks', 'updated_at'
+                ])
+
+        if grn.supplier:
+            grn.supplier.recalculate_balance_from_ledger(save=True)
+        if old_supplier_id and old_supplier_id != grn.supplier_id:
+            old_sup = Supplier.objects.filter(pk=old_supplier_id).first()
+            if old_sup:
+                old_sup.recalculate_balance_from_ledger(save=True)
+
+        # 4. Non-destructive Accounting JournalEntry re-sync
+        from apps.accounting.models import JournalEntry, Account
+
+        date_changed = (
+            (old_bill_date is not None and old_bill_date != grn.bill_date) or
+            (old_bill_date_bs is not None and old_bill_date_bs != grn.bill_date_bs)
+        )
+        financials_changed = (
+            (old_supplier_id is not None and old_supplier_id != grn.supplier_id) or
+            (old_paid_amount is not None and old_paid_amount.quantize(Decimal('0.01')) != new_paid_amount) or
+            (old_net_total is not None and old_net_total.quantize(Decimal('0.01')) != new_net_total) or
+            (old_vat_amount is not None and old_vat_amount.quantize(Decimal('0.01')) != (grn.vat_amount or Decimal('0.00')).quantize(Decimal('0.01'))) or
+            (old_landed_cost is not None and old_landed_cost.quantize(Decimal('0.01')) != (grn.total_landed_cost or Decimal('0.00')).quantize(Decimal('0.01'))) or
+            (is_cheque and new_paid_amount > Decimal('0.00'))
+        )
+
+        existing_jes = JournalEntry.objects.filter(
+            Q(source_module__in=['PURCHASE', 'PURCHASE_GRN'], source_id=str(grn.id), status='POSTED') |
+            Q(voucher_type='PURCHASE', reference_document=grn.grn_number, status='POSTED')
+        )
+
+        if financials_changed:
+            for orig_je in existing_jes:
+                for j_item in orig_je.items.select_related('account', 'account__group'):
+                    locked_acc = Account.objects.select_for_update().get(pk=j_item.account_id)
+                    is_debit = getattr(locked_acc, 'is_debit_nature', None)
+                    if is_debit is None:
+                        is_debit = (getattr(locked_acc.group, 'nature', 'DEBIT') == 'DEBIT')
+                    cur_b = locked_acc.current_balance or Decimal('0.00')
+                    dr = j_item.debit_amount or Decimal('0.00')
+                    cr = j_item.credit_amount or Decimal('0.00')
+                    if is_debit:
+                        locked_acc.current_balance = cur_b - dr + cr
+                    else:
+                        locked_acc.current_balance = cur_b - cr + dr
+                    locked_acc.save(update_fields=['current_balance', 'updated_at'])
+
+                orig_je.status = 'CANCELLED'
+                orig_je.narration = f"[SUPERSEDED ON GRN EDIT {timezone.now().strftime('%Y-%m-%d %H:%M')}] {orig_je.narration}"
+                orig_je.save(update_fields=['status', 'narration', 'updated_at'])
+
+            if new_paid_amount > Decimal('0.00') and eff_payment_mode:
+                grn.payment_mode = resolved_mode
+                grn.cheque_no = eff_cheque_no
+                grn.cheque_date = eff_cheque_date
+
+            cls._post_gl_journal(grn=grn, user=user)
+
+        elif date_changed:
+            existing_jes.update(
+                entry_date=grn.bill_date,
+                entry_date_bs=grn.bill_date_bs,
+                fiscal_year=grn.fiscal_year,
+                updated_at=timezone.now()
+            )
 
         return grn
 
@@ -386,7 +690,7 @@ class PurchaseService:
                 pass
 
     # =========================================================================
-    # STEP 1: SERIALIZED QUANTITIES & MASTER SETTING VALIDATION
+    # STEP 1: SERIALIZED QUANTITIES & NON-BLOCKING OPTIONAL IMEI VALIDATION
     # =========================================================================
     @classmethod
     def _validate_grn_lines(cls, grn: GoodsReceivedNote, items: List[GRNItem]) -> None:
@@ -411,10 +715,10 @@ class PurchaseService:
                 expected_units = int(base_qty)
                 scanned_raw = (item.scanned_imei_list or '').strip()
 
+                # Never block saving when scanned_imei_list is blank or partial
                 if not scanned_raw:
-                    # Incomplete IMEI check: Non-blocking warning path
                     logger.info(
-                        f"[GRN Inward Notice] Phone '{product.name}' on GRN {grn.grn_number} inwarded with {expected_units} pending physical IMEIs."
+                        f"[GRN Inward Notice] Phone '{product.name}' on GRN {grn.grn_number} saved with {expected_units} pending physical IMEIs."
                     )
                     continue
 
@@ -443,6 +747,7 @@ class PurchaseService:
                         f"Remaining units allowed to be linked later."
                     )
 
+                # Still prevent duplicate active IN_STOCK IMEIs if IMEIs were scanned
                 for im1, im2 in clean_tokens:
                     if im1:
                         if im1 in seen_imeis:
@@ -593,7 +898,6 @@ class PurchaseService:
             rate = entry['vat_rate']
             pre_tax_net = entry['pre_tax_net']
 
-            # DEFENSIVE ZERO-DIVISION SAFEGUARDS
             if net_merchandise_subtotal > Decimal('0.00'):
                 weight = (pre_tax_net / net_merchandise_subtotal).quantize(Decimal('0.0000000001'), rounding=ROUND_HALF_UP)
             elif item_count > 0:
@@ -823,12 +1127,15 @@ class PurchaseService:
                 )
 
     # =========================================================================
-    # STEP 3: AUTOMATIC SUPPLIER LEDGER & BALANCE UPDATE (SPOT PAYMENT CONTINUITY)
+    # STEP 3: AUTOMATIC SUPPLIER LEDGER & BALANCE UPDATE (CASH & CHEQUE SUPPORT)
     # =========================================================================
     @staticmethod
     def _post_supplier_ledger(
         grn: GoodsReceivedNote,
-        user=None
+        user=None,
+        payment_mode: Optional[str] = None,
+        cheque_no: Optional[str] = None,
+        cheque_date: Optional[date] = None
     ) -> None:
         supplier = Supplier.objects.select_for_update().get(pk=grn.supplier_id)
         prev_bal = supplier.current_balance or Decimal('0.00')
@@ -863,8 +1170,11 @@ class PurchaseService:
         # Step B & C: Generate Linked Spot PAYMENT Entry if Paid on Delivery
         final_balance = (prev_bal + due).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         if paid > Decimal('0.00'):
-            raw_mode = getattr(supplier, 'preferred_payment_method', None) or 'CASH'
-            mode_upper = str(raw_mode).upper().strip()
+            eff_mode = payment_mode or getattr(grn, 'payment_mode', None) or getattr(supplier, 'preferred_payment_method', None) or 'CASH'
+            eff_cheque_no = (cheque_no or getattr(grn, 'cheque_no', None) or '').strip()
+            eff_cheque_date = cheque_date or getattr(grn, 'cheque_date', None)
+
+            mode_upper = str(eff_mode).upper().strip()
             if mode_upper in ['DIGITAL_QR', 'QR', 'FONEPAY']:
                 resolved_payment_mode = 'FONEPAY'
             elif mode_upper in ['BANK_TRANSFER', 'BANK', 'IPS', 'CONNECT_IPS']:
@@ -876,6 +1186,10 @@ class PurchaseService:
             else:
                 resolved_payment_mode = 'CASH'
 
+            is_cheque = (resolved_payment_mode == 'CHEQUE')
+            pmt_ref = eff_cheque_no if (is_cheque and eff_cheque_no) else f"PMT-{grn.grn_number}"
+            cheque_note = f" | Cheque No: {eff_cheque_no}" if (is_cheque and eff_cheque_no) else ""
+
             SupplierUdhaariLedger.objects.create(
                 supplier=supplier,
                 branch=grn.branch,
@@ -884,13 +1198,15 @@ class PurchaseService:
                 previous_balance=intermediate_bal,
                 resulting_balance=final_balance,
                 payment_mode=resolved_payment_mode,
-                reference_number=f"PMT-{grn.grn_number}",
+                reference_number=pmt_ref,
                 entry_date=grn.bill_date,
                 entry_date_bs=grn.bill_date_bs,
+                cheque_date=eff_cheque_date if is_cheque else None,
+                cheque_cleared=False if is_cheque else True,
                 recorded_by=user,
                 remarks=(
                     f"Spot payment disbursed on receipt of GRN {grn.grn_number} "
-                    f"(Supplier Bill: {grn.supplier_bill_no}) via {resolved_payment_mode}."
+                    f"(Supplier Bill: {grn.supplier_bill_no}) via {resolved_payment_mode}{cheque_note}."
                 )
             )
             supplier.last_payment_date = grn.bill_date
@@ -1143,6 +1459,7 @@ class PurchaseService:
         )
 
         return total_created
+
 
 # =============================================================================
 # COMMERCIAL PURCHASE RETURN / DEBIT NOTE SERVICE

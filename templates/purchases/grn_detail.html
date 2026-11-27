@@ -982,6 +982,44 @@ tr.drawer-row td {
   </div>
   {% endif %}
 
+  <!-- Mobile-Only Pending IMEI Reminder Banner (Never appears for accessories) -->
+  {% if grn.status != 'CANCELLED' and not is_fiscal_year_closed and not grn.is_fiscal_year_closed %}
+  <div id="grnMissingMobileImeiBanner"
+       class="alert alert-warning border rounded-4 p-3 mb-0 align-items-center justify-content-between gap-3 flex-wrap shadow-sm no-print"
+       style="display: none; background: var(--grn-warning-light); border-color: var(--grn-warning-border) !important; color: #92400e;">
+    <div class="d-flex align-items-start gap-3">
+      <i class="fa-solid fa-triangle-exclamation fs-4 mt-0.5" style="color: var(--grn-warning);"></i>
+      <div>
+        <div class="fw-bold" style="font-size: 13px;">
+          IMEI missing for mobile phone set(s) &mdash; Scan / Enter IMEIs Now
+        </div>
+        <div class="mt-1 d-flex flex-wrap gap-2 align-items-center" style="font-size: 12px;">
+          {% for item in items %}
+            {% with expected_qty=item.base_unit_quantity|default:item.purchased_quantity linked_cnt=item.parsed_imei_pairs|length %}
+              {% if item.product.requires_imei_tracking and linked_cnt < expected_qty %}
+                <span class="missing-phone-chip badge bg-white text-dark border border-warning font-mono" style="font-size: 11px; padding: 4px 8px;">
+                  {{ item.product.name }} ({{ linked_cnt }}/{{ expected_qty|floatformat:0 }})
+                </span>
+              {% endif %}
+            {% endwith %}
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <a href="{% url 'purchases:grn_manage_imeis' grn.pk %}" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold text-dark shadow-xs">
+      <i class="fa-solid fa-barcode me-1"></i> Scan / Enter IMEIs Now
+    </a>
+  </div>
+  <script>
+    (function () {
+      var banner = document.getElementById('grnMissingMobileImeiBanner');
+      if (banner && banner.querySelector('.missing-phone-chip')) {
+        banner.style.display = 'flex';
+      }
+    })();
+  </script>
+  {% endif %}
+
   <!-- ======================================================================
        ZONE C: EXACT 5 FINANCIAL SUMMARY CARDS (ALWAYS VISIBLE)
        ====================================================================== -->
@@ -1225,6 +1263,21 @@ tr.drawer-row td {
                         </div>
                       {% endfor %}
                     </div>
+
+                    {% with expected_qty=item.base_unit_quantity|default:item.purchased_quantity linked_cnt=item.parsed_imei_pairs|length %}
+                      {% if item.product.requires_imei_tracking and linked_cnt < expected_qty and grn.status != 'CANCELLED' %}
+                        <div class="mt-2 p-2 rounded-3 border d-flex justify-content-between align-items-center flex-wrap gap-2 no-print"
+                             style="background: var(--grn-warning-light); border-color: var(--grn-warning-border) !important; color: #92400e;">
+                          <span class="fs-xs">
+                            <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                            IMEI missing for mobile phone set ({{ linked_cnt }} of {{ expected_qty|floatformat:0 }} linked) &mdash; Scan / Enter IMEIs Now
+                          </span>
+                          <a href="{% url 'purchases:grn_manage_imeis' grn.pk %}" class="btn btn-sm btn-warning rounded-pill px-3 fw-bold text-dark">
+                            Scan / Enter IMEIs Now &rarr;
+                          </a>
+                        </div>
+                      {% endif %}
+                    {% endwith %}
                   </div>
                 {% elif item.scanned_imei_list %}
                   <div class="imei-presentation-box">
@@ -1239,13 +1292,16 @@ tr.drawer-row td {
                     </div>
                   </div>
                 {% elif item.product.requires_imei_tracking %}
-                  <div class="p-3 bg-light rounded-3 border d-flex justify-content-between align-items-center">
-                    <span class="text-muted fs-xs">
-                      <i class="fa-solid fa-triangle-exclamation text-warning me-1"></i> Serialized device inwarded without scanned IMEIs (Backlog Mode).
+                  <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center flex-wrap gap-2"
+                       style="background: var(--grn-warning-light); border-color: var(--grn-warning-border) !important; color: #92400e;">
+                    <span class="fs-xs fw-semibold">
+                      <i class="fa-solid fa-triangle-exclamation text-warning me-1"></i> IMEI missing for mobile phone set &mdash; Scan / Enter IMEIs Now
                     </span>
-                    <a href="{% url 'purchases:grn_manage_imeis' grn.pk %}" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-bold">
-                      Attach IMEIs Now &rarr;
+                    {% if grn.status != 'CANCELLED' %}
+                    <a href="{% url 'purchases:grn_manage_imeis' grn.pk %}" class="btn btn-sm btn-warning rounded-pill px-3 fw-bold text-dark no-print">
+                      Scan / Enter IMEIs Now &rarr;
                     </a>
+                    {% endif %}
                   </div>
                 {% endif %}
               </div>

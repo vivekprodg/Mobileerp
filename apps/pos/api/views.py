@@ -7,7 +7,6 @@ from rest_framework import status, permissions
 from apps.pos.models import POSHoldCart
 from apps.pos.api.serializers import POSHoldCartSerializer
 from apps.customers.models import Customer
-from apps.core.models import SystemConfiguration
 
 class HoldCartListCreateAPIView(APIView):
     """
@@ -19,7 +18,7 @@ class HoldCartListCreateAPIView(APIView):
     - Bill-level discount types (AMOUNT vs. PERCENTAGE) and values
     - Catalog rates, submitted unit prices, and dual-IMEI phone identifiers
     - Preserved operational linkages: repair_ticket_id, trade_in_voucher_id, and customer_pan
-    - Master Switch Compliance: Allows parking backlog phones without IMEI when enforce_imei_tracking=False
+    - Allows parking mobile phones without IMEIs so cashiers can hold carts anytime
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -64,13 +63,6 @@ class HoldCartListCreateAPIView(APIView):
         raw_tax_mode = str(request.data.get('tax_mode') or request.data.get('tax_pricing_type') or 'INCLUSIVE').upper().strip()
         tax_mode = 'EXCLUSIVE' if raw_tax_mode in ['EXCLUSIVE', 'EXCL', 'BASE'] else 'INCLUSIVE'
 
-        # Evaluate Master Configuration switch for IMEI enforcement
-        try:
-            sys_config = SystemConfiguration.get_solo() if hasattr(SystemConfiguration, 'get_solo') else SystemConfiguration.objects.first()
-            enforce_imei = getattr(sys_config, 'enforce_imei_tracking', True) if sys_config else True
-        except Exception:
-            enforce_imei = True
-
         sanitized_items = []
         running_subtotal = Decimal('0.00')
 
@@ -81,12 +73,6 @@ class HoldCartListCreateAPIView(APIView):
             requires_imei = bool(item.get('requires_imei', False)) and not is_repair_service
 
             imei_1 = (item.get('imei_number') or item.get('imei_1') or item.get('imei1') or '').strip()
-
-            # Enforce Primary IMEI 1 ONLY if the master switch is ON
-            if enforce_imei and requires_imei and not imei_1:
-                return Response({
-                    'error': f"Item '{item.get('name', 'Handset')}' is missing mandatory Primary IMEI 1."
-                }, status=status.HTTP_400_BAD_REQUEST)
 
             # Resolve quantity and price
             try:

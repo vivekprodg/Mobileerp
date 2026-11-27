@@ -6,10 +6,13 @@ from apps.inventory.models import Product, ProductCategory, ProductSubCategory, 
 from apps.products.models import ProductPriceTier, BarcodeLabelTemplate
 from apps.core.models import SystemConfiguration
 
+
 class ProductQuickCreateForm(forms.ModelForm):
     """
     Front-counter quick registration form.
     - purchase_price is optional and cleanly defaults to 0.00 if left blank.
+    - selling_price is optional and safely defaults to purchase_price if omitted.
+    - category is optional and defaults to 'Smartphones' (when IMEI checked) or 'Mobile Accessories' (when unchecked).
     - Barcode is completely optional without automatic generation.
     - subcategory is explicitly recognized and saved to database from quick-add popups.
     - is_discountable is enabled by default to allow cashier discounts unless intentionally turned off.
@@ -22,6 +25,16 @@ class ProductQuickCreateForm(forms.ModelForm):
     purchase_price = forms.DecimalField(
         required=False,
         initial=Decimal('0.00'),
+        min_value=Decimal('0.00'),
+        widget=forms.NumberInput(attrs={
+            'class': 'form-control',
+            'step': '0.01',
+            'min': '0.00',
+            'placeholder': '0.00'
+        })
+    )
+    selling_price = forms.DecimalField(
+        required=False,
         min_value=Decimal('0.00'),
         widget=forms.NumberInput(attrs={
             'class': 'form-control',
@@ -147,6 +160,8 @@ class ProductQuickCreateForm(forms.ModelForm):
         is_vat_shop = (config.tax_system_mode == 'VAT')
 
         # Make non-essential quick-add fields explicitly optional
+        self.fields['category'].required = False
+        self.fields['selling_price'].required = False
         self.fields['purchase_price'].required = False
         self.fields['barcode'].required = False
         self.fields['is_discountable'].required = False
@@ -187,6 +202,13 @@ class ProductQuickCreateForm(forms.ModelForm):
         val = self.cleaned_data.get('purchase_price')
         if val is None or str(val).strip() == '':
             return Decimal('0.00')
+        return val
+
+    def clean_selling_price(self):
+        """Return None when omitted/blank so clean() defaults it to purchase_price."""
+        val = self.cleaned_data.get('selling_price')
+        if val is None or str(val).strip() == '':
+            return None
         return val
 
     def clean_is_discountable(self):
@@ -293,6 +315,28 @@ class ProductQuickCreateForm(forms.ModelForm):
         if not cleaned_data.get('purchase_price'):
             cleaned_data['purchase_price'] = Decimal('0.00')
 
+        if cleaned_data.get('selling_price') is None:
+            cleaned_data['selling_price'] = cleaned_data['purchase_price']
+
+        is_phone = bool(cleaned_data.get('requires_imei_tracking', False))
+
+        if not cleaned_data.get('category'):
+            default_cat_name = 'Smartphones' if is_phone else 'Mobile Accessories'
+            cat_obj = ProductCategory.objects.filter(name__iexact=default_cat_name).first()
+            if not cat_obj:
+                base_code = 'SMRT' if is_phone else 'ACCS'
+                code_candidate = base_code
+                suffix = 1
+                while ProductCategory.objects.filter(code__iexact=code_candidate).exists():
+                    code_candidate = f"{base_code[:3]}{suffix}"
+                    suffix += 1
+                cat_obj = ProductCategory.objects.create(
+                    name=default_cat_name,
+                    code=code_candidate,
+                    is_active=True
+                )
+            cleaned_data['category'] = cat_obj
+
         if cleaned_data.get('is_discountable') is None:
             cleaned_data['is_discountable'] = True
 
@@ -319,7 +363,6 @@ class ProductQuickCreateForm(forms.ModelForm):
                 )
             cleaned_data['base_unit'] = default_unit
 
-        is_phone = cleaned_data.get('requires_imei_tracking', False)
         if cleaned_data.get('warranty_months') is None:
             cleaned_data['warranty_months'] = 12 if is_phone else 0
         if cleaned_data.get('battery_warranty_months') is None:
@@ -328,6 +371,7 @@ class ProductQuickCreateForm(forms.ModelForm):
             cleaned_data['screen_warranty_months'] = 3 if is_phone else 0
 
         return cleaned_data
+
 
 class ProductPriceTierForm(forms.ModelForm):
     class Meta:
@@ -338,6 +382,7 @@ class ProductPriceTierForm(forms.ModelForm):
             'min_quantity': forms.NumberInput(attrs={'class': 'form-control', 'step': '1'}),
             'price_per_unit': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01'}),
         }
+
 
 class BarcodePrintBatchForm(forms.Form):
     product = forms.ModelChoiceField(

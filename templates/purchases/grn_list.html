@@ -105,6 +105,23 @@
     color: #991b1b;
     border: 1px solid #fecaca;
 }
+
+/* Mobile-Only Pending IMEI Badge */
+.badge-imei-missing {
+    background-color: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+    font-family: var(--erp-font-sans, 'Inter', sans-serif);
+    font-size: 0.68rem;
+    font-weight: 700;
+    transition: all 0.15s ease;
+}
+
+.badge-imei-missing:hover {
+    background-color: #fef3c7;
+    color: #92400e;
+    border-color: #f59e0b;
+}
 </style>
 {% endblock %}
 
@@ -187,9 +204,18 @@
                         data-status="{{ grn.get_status_display|default:'' }}"
                         data-amount="{{ grn.net_total_amount|floatformat:2|default:'0.00' }}">
                         
-                        <!-- 1. GRN Number -->
+                        <!-- 1. GRN Number & Pending Mobile IMEI Badge -->
                         <td class="ps-4 font-monospace fw-bold text-dark">
-                            {{ grn.grn_number }}
+                            <div>{{ grn.grn_number }}</div>
+                            {% if grn.has_pending_imeis %}
+                            <div>
+                                <a href="{% url 'purchases:grn_manage_imeis' grn.pk %}"
+                                   class="badge badge-imei-missing rounded-pill px-2 py-0.5 mt-1 d-inline-flex align-items-center gap-1 text-decoration-none"
+                                   title="Click to Scan / Enter {{ grn.pending_imei_count }} missing mobile IMEI(s)">
+                                    <i class="fas fa-barcode"></i> IMEI Missing ({{ grn.pending_imei_count }})
+                                </a>
+                            </div>
+                            {% endif %}
                         </td>
 
                         <!-- 2. Supplier -->
@@ -293,6 +319,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const counterBadge = document.getElementById('grnCounterBadge');
     const paginationContainer = document.getElementById('grnPaginationContainer');
     const baseListUrl = "{% url 'purchases:grn_list' %}";
+    const manageImeiUrlTemplate = "{% url 'purchases:grn_manage_imeis' 0 %}";
 
     if (!searchInput || !tableBody) return;
 
@@ -387,13 +414,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<a href="${escapeHtml(grn.edit_url)}" class="btn btn-outline-primary btn-sm rounded-pill px-2.5 py-0.5 fs-2xs fw-bold" title="Edit Bill"><i class="fas fa-edit me-1"></i> Edit</a>`
                 : '';
 
+            const pendingImeiCount = Number(grn.pending_imei_count || 0);
+            const manageImeiUrl = manageImeiUrlTemplate.replace('/0/', `/${encodeURIComponent(grn.id)}/`);
+            const imeiBadgeHtml = grn.has_pending_imeis
+                ? `<div><a href="${escapeHtml(manageImeiUrl)}" class="badge badge-imei-missing rounded-pill px-2 py-0.5 mt-1 d-inline-flex align-items-center gap-1 text-decoration-none" title="Click to Scan / Enter ${pendingImeiCount} missing mobile IMEI(s)"><i class="fas fa-barcode"></i> IMEI Missing (${pendingImeiCount})</a></div>`
+                : '';
+
             const formattedAmount = grn.net_total_amount_formatted
                 || Number(grn.net_total_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
             return `
                 <tr class="grn-data-row">
                     <td class="ps-4 font-monospace fw-bold text-dark">
-                        ${escapeHtml(grn.grn_number)}
+                        <div>${escapeHtml(grn.grn_number)}</div>
+                        ${imeiBadgeHtml}
                     </td>
                     <td>
                         <strong class="text-dark">${escapeHtml(grn.supplier_name)}</strong>

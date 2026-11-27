@@ -151,6 +151,7 @@ try:
 except Exception:
     pass
 
+
 class PurchaseModuleAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
     def test_func(self):
         user = self.request.user
@@ -165,8 +166,138 @@ class PurchaseModuleAccessMixin(LoginRequiredMixin, UserPassesTestMixin):
         )
         return redirect('core:dashboard')
 
+
 # =============================================================================
-# ASYNC SEARCH APIS (SUPPLIER & GRN)
+# SHARED GRN HELPERS (MOBILE-ONLY IMEI CHECKS & NON-DESTRUCTIVE GL/LEDGER SYNC)
+# =============================================================================
+def _extract_cheque_payment_meta(post_data):
+    """Extracts Pay By Cheque metadata safely from request.POST."""
+    raw_toggle = str(post_data.get('pay_by_cheque') or '').strip().lower()
+    pay_by_cheque = raw_toggle in ('on', 'true', '1', 'yes')
+    cheque_no = (post_data.get('cheque_no') or '').strip()
+    cheque_date_raw = (post_data.get('cheque_date') or '').strip()
+    parsed_cheque_date = None
+    if cheque_date_raw:
+        try:
+            parsed_cheque_date = date.fromisoformat(cheque_date_raw[:10])
+        except ValueError:
+            parsed_cheque_date = None
+    return pay_by_cheque, cheque_no, parsed_cheque_date
+
+
+def _check_and_notify_missing_mobile_imeis(request, grn: GoodsReceivedNote, trigger_action: str = 'CREATE'):
+    """
+    Non-blocking IMEI notification strictly for Mobile Phone Sets (requires_imei_tracking=True).
+    Accessories and non-serialized products are completely skipped.
+    """
+    missing_msgs = []
+    for item in grn.items.select_related('product').all():
+        product = item.product
+        if not product or not getattr(product, 'requires_imei_tracking', False):
+            continue
+
+        expected_qty = int(item.base_unit_quantity or item.purchased_quantity or 0)
+        if expected_qty <= 0:
+            continue
+
+        scanned_tokens = [
+            t.strip() for t in re.split(r'[\n,;]+', item.scanned_imei_list or '') if t.strip()
+        ]
+        db_instances_count = ItemInstance.objects.filter(
+            purchase_reference=grn.grn_number,
+            product=product,
+            branch=grn.branch
+        ).exclude(status='ARCHIVED').count()
+
+        linked_count = max(len(scanned_tokens), db_instances_count)
+        if linked_count < expected_qty:
+            pending = expected_qty - linked_count
+            missing_msgs.append(
+                f"IMEI number is not added for {product.name} ({pending} of {expected_qty} pending)"
+            )
+
+    if missing_msgs:
+        combined_msg = "; ".join(missing_msgs)
+        messages.warning(
+            request,
+            f"Notification: {combined_msg}. Bill saved — you can link IMEIs anytime via 'Scan / Enter IMEIs'."
+        )
+        try:
+            AuditLog.objects.create(
+                user=request.user,
+                branch=grn.branch,
+                action_type='UPDATE',
+                module='PurchaseGRN_IMEINotice',
+                object_repr=grn.grn_number,
+                ip_address=request.META.get('REMOTE_ADDR'),
+                details={
+                    'trigger': trigger_action,
+                    'supplier': grn.supplier.company_name if grn.supplier else '',
+                    'bill_no': grn.supplier_bill_no,
+                    'missing_imeis': missing_msgs,
+                }
+            )
+        except Exception:
+            pass
+
+    return missing_msgs
+
+
+def _annotate_pending_imeis_on_grns(grn_list):
+    """
+    Efficiently flags GRNs that contain mobile phone sets (requires_imei_tracking=True)
+    with missing physical ItemInstance IMEIs (zero N+1 queries).
+    """
+    grns = list(grn_list)
+    if not grns:
+        return grns
+
+    active_grns = [g for g in grns if getattr(g, 'status', '') != 'CANCELLED']
+    grn_ids = [g.id for g in active_grns]
+    grn_numbers = [g.grn_number for g in active_grns if g.grn_number]
+
+    phone_items_by_grn = {}
+    if grn_ids:
+        phone_items = GRNItem.objects.filter(
+            grn_id__in=grn_ids,
+            product__requires_imei_tracking=True
+        ).values('grn_id', 'product_id', 'base_unit_quantity', 'purchased_quantity', 'scanned_imei_list')
+
+        for row in phone_items:
+            qty = int(row['base_unit_quantity'] or row['purchased_quantity'] or 0)
+            if qty <= 0:
+                continue
+            tokens = [t.strip() for t in re.split(r'[\n,;]+', row['scanned_imei_list'] or '') if t.strip()]
+            phone_items_by_grn.setdefault(row['grn_id'], []).append({
+                'product_id': row['product_id'],
+                'expected_qty': qty,
+                'scanned_count': len(tokens),
+            })
+
+    inst_counts = {}
+    if grn_numbers:
+        agg = ItemInstance.objects.filter(
+            purchase_reference__in=grn_numbers
+        ).exclude(status='ARCHIVED').values('purchase_reference', 'product_id').annotate(cnt=Count('id'))
+        for row in agg:
+            inst_counts[(row['purchase_reference'], row['product_id'])] = row['cnt']
+
+    for g in grns:
+        pending_total = 0
+        if g.status != 'CANCELLED':
+            for p_info in phone_items_by_grn.get(g.id, []):
+                db_cnt = inst_counts.get((g.grn_number, p_info['product_id']), 0)
+                linked = max(db_cnt, p_info['scanned_count'])
+                if linked < p_info['expected_qty']:
+                    pending_total += (p_info['expected_qty'] - linked)
+        g.has_pending_imeis = (pending_total > 0)
+        g.pending_imei_count = pending_total
+
+    return grns
+
+
+# =============================================================================
+# ASYNC SEARCH APIS & QUICK-ADD SUPPLIER API
 # =============================================================================
 class SupplierSearchAPIView(PurchaseModuleAccessMixin, View):
     def get(self, request, *args, **kwargs):
@@ -222,6 +353,94 @@ class SupplierSearchAPIView(PurchaseModuleAccessMixin, View):
             })
 
         return JsonResponse({'results': results, 'count': len(results)})
+
+
+class SupplierQuickCreateAPIView(PurchaseModuleAccessMixin, View):
+    """
+    AJAX Quick-Add Supplier endpoint for the GRN Purchase Bill screen.
+    Accepts company_name, pan_number, and phone_number (plus optional contact/address),
+    fills safe defaults, prevents duplicate phone/PAN entries, logs to AuditLog,
+    and returns JSON so the GRN form selects the new supplier immediately.
+    """
+    def post(self, request, *args, **kwargs):
+        data = request.POST
+        if not data and request.content_type == 'application/json':
+            try:
+                data = json.loads(request.body.decode('utf-8'))
+            except Exception:
+                data = {}
+
+        company_name = (data.get('company_name') or '').strip()
+        pan_number = (data.get('pan_number') or '').strip()
+        phone_number = (data.get('phone_number') or '').strip()
+        contact_person = (data.get('contact_person') or '').strip() or company_name
+        address = (data.get('address') or '').strip() or 'Nepal'
+        registration_number = (data.get('registration_number') or '').strip() or pan_number or 'PENDING-REG'
+
+        if not company_name:
+            return JsonResponse(
+                {'status': 'error', 'message': 'Supplier / Company Name is required.'},
+                status=400
+            )
+
+        if phone_number:
+            if Supplier.objects.filter(phone_number__iexact=phone_number).exists():
+                return JsonResponse(
+                    {'status': 'error', 'message': f"A supplier with phone number '{phone_number}' is already registered."},
+                    status=400
+                )
+        else:
+            phone_number = f"NO-PH-{uuid.uuid4().hex[:6].upper()}"
+
+        if pan_number:
+            if Supplier.objects.filter(pan_number__iexact=pan_number).exists():
+                return JsonResponse(
+                    {'status': 'error', 'message': f"A supplier with PAN '{pan_number}' is already registered."},
+                    status=400
+                )
+
+        try:
+            with transaction.atomic():
+                supplier = Supplier.objects.create(
+                    company_name=company_name,
+                    contact_person=contact_person,
+                    phone_number=phone_number,
+                    address=address,
+                    registration_number=registration_number,
+                    pan_number=pan_number or None,
+                    status='ACTIVE',
+                )
+
+                AuditLog.objects.create(
+                    user=request.user,
+                    branch=getattr(request, 'active_branch', None),
+                    action_type='CREATE',
+                    module='SupplierQuickCreate',
+                    object_repr=str(supplier),
+                    ip_address=request.META.get('REMOTE_ADDR'),
+                    details={
+                        'code': supplier.code,
+                        'company_name': supplier.company_name,
+                        'phone_number': supplier.phone_number,
+                        'pan_number': supplier.pan_number or '',
+                    }
+                )
+
+            return JsonResponse({
+                'status': 'success',
+                'id': supplier.id,
+                'code': supplier.code,
+                'company_name': supplier.company_name,
+                'contact_person': supplier.contact_person,
+                'phone_number': supplier.phone_number,
+                'pan_number': supplier.pan_number or '',
+                'current_balance': 0.0,
+                'balance_badge_text': 'Settled (Rs. 0.00)',
+            })
+        except Exception as err:
+            logger.error(f"[SupplierQuickCreateAPIView Error]: {err}", exc_info=True)
+            return JsonResponse({'status': 'error', 'message': str(err)}, status=500)
+
 
 class GRNSearchAPIView(PurchaseModuleAccessMixin, View):
     def get(self, request, *args, **kwargs):
@@ -296,6 +515,7 @@ class GRNSearchAPIView(PurchaseModuleAccessMixin, View):
 
         return JsonResponse({'results': results, 'count': len(results)})
 
+
 # =============================================================================
 # SUPPLIER CRUD & LEDGER VIEWS
 # =============================================================================
@@ -332,6 +552,7 @@ class SupplierListView(PurchaseModuleAccessMixin, ListView):
 
         return qs.order_by('-current_balance', 'company_name')
 
+
 class SupplierDetailView(PurchaseModuleAccessMixin, DetailView):
     model = Supplier
     template_name = 'purchases/supplier_detail.html'
@@ -365,6 +586,7 @@ class SupplierDetailView(PurchaseModuleAccessMixin, DetailView):
         context['active_fiscal_year'] = current_fy
         return context
 
+
 class SupplierCreateView(PurchaseModuleAccessMixin, CreateView):
     model = Supplier
     form_class = SupplierForm
@@ -390,6 +612,7 @@ class SupplierCreateView(PurchaseModuleAccessMixin, CreateView):
         messages.success(self.request, f"Supplier '{self.object.company_name}' ({self.object.code}) registered successfully.")
         return response
 
+
 class SupplierUpdateView(PurchaseModuleAccessMixin, UpdateView):
     model = Supplier
     form_class = SupplierForm
@@ -411,6 +634,7 @@ class SupplierUpdateView(PurchaseModuleAccessMixin, UpdateView):
         )
         messages.success(self.request, f"Supplier '{self.object.company_name}' updated successfully.")
         return response
+
 
 class SupplierPaymentRecordView(PurchaseModuleAccessMixin, View):
     def post(self, request, pk, *args, **kwargs):
@@ -549,6 +773,7 @@ class SupplierPaymentRecordView(PurchaseModuleAccessMixin, View):
             messages.error(request, f"Invalid payment values: {'; '.join(err_msgs)}")
             return redirect('purchases:supplier_detail', pk=pk)
 
+
 # =============================================================================
 # PURCHASE ORDER (PO) VIEWS
 # =============================================================================
@@ -604,6 +829,7 @@ class PurchaseOrderListView(PurchaseModuleAccessMixin, ListView):
         })
         return context
 
+
 class PurchaseOrderCreateView(PurchaseModuleAccessMixin, View):
     template_name = 'purchases/po_form.html'
 
@@ -652,9 +878,9 @@ class PurchaseOrderCreateView(PurchaseModuleAccessMixin, View):
 
                             cost = item.unit_cost_price if item.unit_cost_price is not None else item.product.purchase_price
                             item.unit_cost_price = cost
-                            
+
                             pre_tax_line = (item.ordered_quantity * cost).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                            
+
                             v_rate = item.vat_rate if (item.vat_rate is not None and item.vat_rate > Decimal('0.00')) else Decimal('0.00')
                             if v_rate > Decimal('0.00'):
                                 item.vat_rate = Decimal('13.00')
@@ -720,6 +946,7 @@ class PurchaseOrderCreateView(PurchaseModuleAccessMixin, View):
             'products': products
         })
 
+
 class PurchaseOrderDetailView(PurchaseModuleAccessMixin, DetailView):
     model = PurchaseOrder
     template_name = 'purchases/po_detail.html'
@@ -730,6 +957,7 @@ class PurchaseOrderDetailView(PurchaseModuleAccessMixin, DetailView):
         context['items'] = self.object.items.select_related('product', 'unit').all()
         context['linked_grns'] = self.object.grn_vouchers.select_related('branch', 'received_by').all()
         return context
+
 
 class PurchaseOrderStatusUpdateView(PurchaseModuleAccessMixin, View):
     def post(self, request, pk, *args, **kwargs):
@@ -757,6 +985,7 @@ class PurchaseOrderStatusUpdateView(PurchaseModuleAccessMixin, View):
 
         messages.success(request, f"Purchase Order {order.po_number} status updated to '{order.get_status_display()}'.")
         return redirect('purchases:po_detail', pk=order.pk)
+
 
 # ==============================================================================
 # GOODS RECEIVED NOTE (GRN) & INWARD STOCK VIEWS
@@ -799,7 +1028,6 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
         start_date = self.request.GET.get('start_date', '').strip()
         end_date = self.request.GET.get('end_date', '').strip()
 
-        # Database-wide search spanning all 6 target columns & display formats
         if query:
             raw_tokens = [t.strip() for t in query.split() if t.strip()]
             meaningful_tokens = [
@@ -827,12 +1055,10 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
                     Q(status__icontains=clean_token)
                 )
 
-                # Amount matching (strip currency prefixes & commas, e.g. Rs.101,700.00 -> 101700.00)
                 amt_clean = re.sub(r'^(?:rs\.?|npr)\s*', '', clean_token, flags=re.IGNORECASE).replace(',', '').strip()
                 if amt_clean and amt_clean != clean_token and any(ch.isdigit() for ch in amt_clean):
                     token_q |= Q(net_amount_str__icontains=amt_clean)
 
-                # Normalized date matching for BS/AD separators (e.g. 2083/07/20 or 2083.07.20 -> 2083-07-20)
                 if any(sep in clean_token for sep in ['/', '.', '-']):
                     norm_date = re.sub(r'[/.]', '-', clean_token).strip('-')
                     if norm_date:
@@ -842,7 +1068,6 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
                             padded_date = f"{parts[0].zfill(4)}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
                             token_q |= Q(bill_date_bs__icontains=padded_date) | Q(bill_date_str__icontains=padded_date)
 
-                # Formatted AD date matching (e.g. "Nov.", "Nov", "05,", "2026")
                 if clean_alpha in self.MONTH_NAME_MAP:
                     token_q |= Q(bill_date__month=self.MONTH_NAME_MAP[clean_alpha])
 
@@ -853,7 +1078,6 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
                     elif 1900 <= num_val <= 2100:
                         token_q |= Q(bill_date__year=num_val)
 
-                # Human-readable status label matching
                 for status_code, status_label in GoodsReceivedNote.GRN_STATUS:
                     if clean_alpha and (clean_alpha in status_code.lower() or clean_alpha in status_label.lower()):
                         token_q |= Q(status=status_code)
@@ -878,7 +1102,6 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
         return qs.order_by('-bill_date', '-created_at')
 
     def render_to_response(self, context, **response_kwargs):
-        # Support smooth AJAX responses for instant database-wide live search & pagination
         if self.request.headers.get('x-requested-with') == 'XMLHttpRequest' or self.request.GET.get('format') == 'json':
             page_obj = context.get('page_obj')
             paginator = context.get('paginator')
@@ -903,6 +1126,8 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
                     'status_display': grn.get_status_display(),
                     'net_total_amount': float(net_amt),
                     'net_total_amount_formatted': f"{net_amt:,.2f}",
+                    'has_pending_imeis': bool(getattr(grn, 'has_pending_imeis', False)),
+                    'pending_imei_count': int(getattr(grn, 'pending_imei_count', 0)),
                     'detail_url': reverse('purchases:grn_detail', kwargs={'pk': grn.pk}),
                     'edit_url': reverse('purchases:grn_edit', kwargs={'pk': grn.pk}),
                     'is_editable': is_editable,
@@ -932,6 +1157,9 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
         context = super().get_context_data(**kwargs)
         base_qs = self.get_queryset()
 
+        # Flag mobile-only pending IMEIs on current page rows
+        _annotate_pending_imeis_on_grns(context.get('grns', []))
+
         aggregates = base_qs.aggregate(
             total_gross=Sum('gross_amount'),
             total_vat=Sum('vat_amount'),
@@ -950,6 +1178,7 @@ class GRNListView(PurchaseModuleAccessMixin, ListView):
             'filters': self.request.GET,
         })
         return context
+
 
 class GRNDetailView(PurchaseModuleAccessMixin, DetailView):
     model = GoodsReceivedNote
@@ -1044,6 +1273,7 @@ class GRNDetailView(PurchaseModuleAccessMixin, DetailView):
 
         return context
 
+
 class GRNCreateView(PurchaseModuleAccessMixin, View):
     template_name = 'purchases/grn_form.html'
 
@@ -1069,6 +1299,7 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
             'vat_handling_mode': 'EXCLUSIVE',
             'is_vat_bill': (getattr(config, 'tax_system_mode', 'VAT') == 'VAT'),
             'vat_rate': getattr(config, 'default_vat_rate', Decimal('13.00')),
+            'paid_amount': Decimal('0.00'),
         }
 
         po_id = request.GET.get('po_id')
@@ -1103,17 +1334,26 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
         branch = getattr(request, 'active_branch', None) or Branch.get_default_main_branch()
         config = SystemConfiguration.get_solo()
 
-        action = (request.POST.get('action') or request.POST.get('submit_action') or '').strip().lower()
-        is_draft = (action in ['save_draft', 'draft'] or 'save_draft' in request.POST)
+        post_data = request.POST.copy()
+        if not str(post_data.get('paid_amount', '')).strip():
+            post_data['paid_amount'] = '0.00'
 
-        form = GoodsReceivedNoteForm(request.POST, is_draft=is_draft)
-        formset = GRNItemFormSet(request.POST, is_draft=is_draft)
+        pay_by_cheque, cheque_no, parsed_cheque_date = _extract_cheque_payment_meta(post_data)
+
+        action = (post_data.get('action') or post_data.get('submit_action') or '').strip().lower()
+        is_draft = (action in ['save_draft', 'draft'] or 'save_draft' in post_data)
+
+        form = GoodsReceivedNoteForm(post_data, is_draft=is_draft)
+        formset = GRNItemFormSet(post_data, is_draft=is_draft)
 
         if form.is_valid() and formset.is_valid():
             try:
                 with transaction.atomic():
                     grn = form.save(commit=False)
-                    selected_branch_id = request.POST.get('branch') or request.POST.get('warehouse')
+                    if grn.paid_amount is None:
+                        grn.paid_amount = Decimal('0.00')
+
+                    selected_branch_id = post_data.get('branch') or post_data.get('warehouse')
                     if selected_branch_id:
                         br_obj = Branch.objects.filter(id=selected_branch_id, is_active=True).first()
                         if br_obj:
@@ -1178,7 +1418,35 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
                     if valid_items_count == 0:
                         raise ValidationError("Please add at least one product line item with quantity > 0.")
 
+                    # Pass transient payment mode attributes for AutoPostingService GL routing
+                    paid_val = grn.paid_amount or Decimal('0.00')
+                    if paid_val > Decimal('0.00'):
+                        grn.payment_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                        grn.cheque_no = cheque_no
+                        grn.cheque_date = parsed_cheque_date
+
                     PurchaseService.process_grn_approval_and_stock_in(grn=grn, user=request.user)
+
+                    # Sync Cash vs Cheque details onto SupplierUdhaariLedger PAYMENT row
+                    if paid_val > Decimal('0.00'):
+                        resolved_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                        cheque_note = f" | Cheque No: {cheque_no}" if (pay_by_cheque and cheque_no) else ""
+                        pmt_qs = SupplierUdhaariLedger.objects.filter(
+                            supplier=grn.supplier,
+                            transaction_type='PAYMENT',
+                            reference_number=f"PMT-{grn.grn_number}"
+                        )
+                        if pmt_qs.exists():
+                            pmt_entry = pmt_qs.first()
+                            pmt_entry.payment_mode = resolved_mode
+                            if pay_by_cheque and parsed_cheque_date:
+                                pmt_entry.cheque_date = parsed_cheque_date
+                                pmt_entry.cheque_cleared = False
+                            pmt_entry.remarks = (
+                                f"Spot payment disbursed on receipt of GRN {grn.grn_number} "
+                                f"(Supplier Bill: {grn.supplier_bill_no}) via {resolved_mode}{cheque_note}."
+                            )
+                            pmt_entry.save(update_fields=['payment_mode', 'cheque_date', 'cheque_cleared', 'remarks', 'updated_at'])
 
                     if grn.supplier:
                         grn.supplier.recalculate_balance_from_ledger(save=True)
@@ -1187,6 +1455,9 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
                         po = grn.purchase_order
                         po.status = 'COMPLETED'
                         po.save(update_fields=['status', 'updated_at'])
+
+                # Non-blocking mobile-only IMEI pending notification + AuditLog
+                warning_msgs = _check_and_notify_missing_mobile_imeis(request, grn, trigger_action='CREATE')
 
                 success_msg = (
                     f"GRN Voucher {grn.grn_number} verified successfully! Warehouse stock updated. "
@@ -1198,6 +1469,7 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
                     return JsonResponse({
                         'status': 'success',
                         'message': success_msg,
+                        'warnings': warning_msgs,
                         'grn_id': grn.id,
                         'grn_number': grn.grn_number,
                         'redirect_url': reverse('purchases:grn_detail', kwargs={'pk': grn.pk})
@@ -1246,8 +1518,9 @@ class GRNCreateView(PurchaseModuleAccessMixin, View):
         }
         return render(request, self.template_name, context)
 
+
 # ==============================================================================
-# GRN UPDATE / EDIT VIEW (WITH STRICT OPEN FISCAL YEAR ENFORCEMENT & ATOMIC GUARDS)
+# GRN UPDATE / EDIT VIEW (FULL NON-DESTRUCTIVE STOCK, LEDGER & GL RE-SYNC)
 # ==============================================================================
 class GRNUpdateView(PurchaseModuleAccessMixin, View):
     template_name = 'purchases/grn_form.html'
@@ -1261,7 +1534,6 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
             messages.error(request, f"Cannot edit GRN {grn.grn_number}: It is cancelled and voided.")
             return redirect('purchases:grn_detail', pk=grn.pk)
 
-        # Enforce that current record belongs to an active, open fiscal year
         fy_name = grn.fiscal_year
         if not fy_name and grn.bill_date:
             try:
@@ -1308,7 +1580,6 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
         return render(request, self.template_name, context)
 
     def post(self, request, pk, *args, **kwargs):
-        # 1. Fetch un-locked instance first to safely check cancellation and open fiscal year
         grn = get_object_or_404(
             GoodsReceivedNote.objects.select_related('supplier', 'branch', 'purchase_order'),
             pk=pk
@@ -1317,7 +1588,6 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
             messages.error(request, f"Cannot edit GRN {grn.grn_number}: It is cancelled and voided.")
             return redirect('purchases:grn_detail', pk=grn.pk)
 
-        # Enforce open fiscal year on existing record
         if grn.fiscal_year:
             locked_fy = AccountingFiscalYear.objects.filter(name=grn.fiscal_year, is_closed=True).first()
             if locked_fy:
@@ -1327,19 +1597,25 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
                 )
                 return redirect('purchases:grn_detail', pk=grn.pk)
 
-        action = (request.POST.get('action') or request.POST.get('submit_action') or '').strip().lower()
-        is_draft = (action in ['save_draft', 'draft'] or 'save_draft' in request.POST)
+        post_data = request.POST.copy()
+        if not str(post_data.get('paid_amount', '')).strip():
+            post_data['paid_amount'] = '0.00'
+        if not str(post_data.get('branch', '')).strip() and grn.branch_id:
+            post_data['branch'] = str(grn.branch_id)
 
-        form = GoodsReceivedNoteForm(request.POST, instance=grn, is_draft=is_draft)
-        formset = GRNItemFormSet(request.POST, instance=grn, is_draft=is_draft)
+        pay_by_cheque, cheque_no, parsed_cheque_date = _extract_cheque_payment_meta(post_data)
+
+        action = (post_data.get('action') or post_data.get('submit_action') or '').strip().lower()
+        is_draft = (action in ['save_draft', 'draft'] or 'save_draft' in post_data)
+
+        form = GoodsReceivedNoteForm(post_data, instance=grn, is_draft=is_draft)
+        formset = GRNItemFormSet(post_data, instance=grn, is_draft=is_draft)
 
         if form.is_valid() and formset.is_valid():
             try:
                 with transaction.atomic():
-                    # 2. Acquire database row-level lock safely without outer joins
                     locked_grn = GoodsReceivedNote.objects.select_for_update().get(pk=pk)
 
-                    # Validate that newly selected bill date also belongs to an open fiscal year
                     new_bill_date = form.cleaned_data.get('bill_date')
                     if new_bill_date:
                         bs_y, bs_m, _ = NepaliCalendar.ad_to_bs(new_bill_date)
@@ -1350,14 +1626,33 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
                                 f"Editing Rejected: The selected date falls into Fiscal Year {target_fy}, which is closed and audited."
                             )
 
+                    # Snapshot pre-edit values for delta calculation (RECEIVED bills)
+                    was_received = (locked_grn.status == 'RECEIVED')
+                    old_supplier_id = locked_grn.supplier_id
                     old_bill_date = locked_grn.bill_date
                     old_bill_date_bs = locked_grn.bill_date_bs
+                    old_paid_amount = (locked_grn.paid_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+                    old_net_total = (locked_grn.net_total_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+                    old_vat_amount = (locked_grn.vat_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+                    old_landed_cost = (locked_grn.total_landed_cost or Decimal('0.00')).quantize(Decimal('0.01'))
 
-                    # Save updated header data
+                    old_qty_by_product = {}
+                    if was_received:
+                        for old_itm in locked_grn.items.all():
+                            q_val = old_itm.base_unit_quantity or old_itm.purchased_quantity or Decimal('0.000')
+                            old_qty_by_product[old_itm.product_id] = (
+                                old_qty_by_product.get(old_itm.product_id, Decimal('0.000')) + q_val
+                            )
+
+                    # Save updated header
                     updated_grn = form.save(commit=False)
+                    if updated_grn.paid_amount is None:
+                        updated_grn.paid_amount = Decimal('0.00')
+                    if not updated_grn.branch_id:
+                        updated_grn.branch_id = locked_grn.branch_id
                     updated_grn.save()
 
-                    # Save line items
+                    # Save updated line items
                     items = formset.save(commit=False)
                     for item in items:
                         item.grn = updated_grn
@@ -1368,76 +1663,285 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
                     for deleted_item in formset.deleted_objects:
                         deleted_item.delete()
 
-                    # 3. Synchronize Form Actions with Status Updates cleanly
+                    # Branch 1: Save as Draft
                     if is_draft:
-                        # Save as draft without inward stock changes
                         PurchaseService.save_grn_draft(grn=updated_grn, items=None, user=request.user)
 
-                    elif updated_grn.status == 'DRAFT':
-                        # Bill was a Draft and user clicked "Verify & Update Warehouse Stock": process full inward
+                    # Branch 2: Draft -> Verified & Received
+                    elif not was_received:
+                        if (updated_grn.paid_amount or Decimal('0.00')) > Decimal('0.00'):
+                            updated_grn.payment_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                            updated_grn.cheque_no = cheque_no
+                            updated_grn.cheque_date = parsed_cheque_date
+
                         PurchaseService.process_grn_approval_and_stock_in(grn=updated_grn, user=request.user)
+
+                        if (updated_grn.paid_amount or Decimal('0.00')) > Decimal('0.00'):
+                            resolved_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                            SupplierUdhaariLedger.objects.filter(
+                                supplier=updated_grn.supplier,
+                                transaction_type='PAYMENT',
+                                reference_number=f"PMT-{updated_grn.grn_number}"
+                            ).update(
+                                payment_mode=resolved_mode,
+                                cheque_date=parsed_cheque_date if pay_by_cheque else None,
+                                cheque_cleared=False if pay_by_cheque else True,
+                                updated_at=timezone.now()
+                            )
+
+                        if updated_grn.supplier:
+                            updated_grn.supplier.recalculate_balance_from_ledger(save=True)
 
                         if updated_grn.purchase_order:
                             po = updated_grn.purchase_order
                             po.status = 'COMPLETED'
                             po.save(update_fields=['status', 'updated_at'])
 
+                    # Branch 3: Already RECEIVED GRN edited -> Full non-destructive Stock, Ledger & GL Re-sync
                     else:
-                        # Bill was already 'RECEIVED': recalculate financials and update linked audit ledgers without duplicating stock
                         updated_grn.recalculate_financials(save=True)
 
+                        # 3A. Reconcile Stock Deltas per Product (Zero Duplicate Stock!)
+                        new_qty_by_product = {}
+                        active_items = list(updated_grn.items.select_related('product').all())
+                        for itm in active_items:
+                            q_val = itm.base_unit_quantity or itm.purchased_quantity or Decimal('0.000')
+                            new_qty_by_product[itm.product_id] = (
+                                new_qty_by_product.get(itm.product_id, Decimal('0.000')) + q_val
+                            )
+
+                        for prod_id in (set(old_qty_by_product.keys()) | set(new_qty_by_product.keys())):
+                            old_q = old_qty_by_product.get(prod_id, Decimal('0.000'))
+                            new_q = new_qty_by_product.get(prod_id, Decimal('0.000'))
+                            delta = (new_q - old_q).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+
+                            if delta != Decimal('0.000'):
+                                prod_obj = Product.objects.get(pk=prod_id)
+                                InventoryService.adjust_stock(
+                                    product=prod_obj,
+                                    branch=updated_grn.branch,
+                                    quantity_delta=delta,
+                                    movement_type='PURCHASE' if delta > Decimal('0.000') else 'ADJUSTMENT_SUB',
+                                    reference_doc=updated_grn.grn_number,
+                                    remarks=f"GRN Edit Stock Re-sync ({updated_grn.grn_number}): {old_q} -> {new_q}",
+                                    user=request.user,
+                                    allow_negative=True
+                                )
+
+                                batch_qs = ProductBatch.objects.filter(
+                                    grn_reference=updated_grn.grn_number,
+                                    product=prod_obj,
+                                    branch=updated_grn.branch
+                                ).order_by('-id')
+                                if batch_qs.exists():
+                                    b_obj = batch_qs.first()
+                                    b_obj.quantity_received = max(Decimal('0.000'), new_q)
+                                    b_obj.quantity_remaining = max(Decimal('0.000'), (b_obj.quantity_remaining or Decimal('0.000')) + delta)
+                                    b_obj.is_depleted = (b_obj.quantity_remaining <= Decimal('0.000'))
+                                    b_obj.save(update_fields=['quantity_received', 'quantity_remaining', 'is_depleted', 'updated_at'])
+
+                        # Sync updated landed costs & purchase dates onto Product / Batches / Unsold ItemInstances
                         date_changed = (old_bill_date != updated_grn.bill_date or old_bill_date_bs != updated_grn.bill_date_bs)
-                        if date_changed:
-                            # 1. Update linked Accounting Journal Entry
-                            from apps.accounting.models import JournalEntry
-                            JournalEntry.objects.filter(
-                                Q(source_module='PURCHASE_GRN', source_id=str(updated_grn.id)) |
-                                Q(voucher_type='PURCHASE', reference_document=updated_grn.grn_number)
-                            ).update(
+                        for itm in active_items:
+                            p = itm.product
+                            if itm.unit_landed_cost and itm.unit_landed_cost > Decimal('0.00'):
+                                p.purchase_price = itm.unit_landed_cost
+                                if itm.new_selling_price and itm.new_selling_price > Decimal('0.00'):
+                                    p.selling_price = itm.new_selling_price
+                                p.save(update_fields=['purchase_price', 'selling_price', 'updated_at'])
+
+                                ProductBatch.objects.filter(
+                                    grn_reference=updated_grn.grn_number,
+                                    product=p,
+                                    branch=updated_grn.branch
+                                ).update(
+                                    cost_price=itm.unit_landed_cost,
+                                    purchase_date=updated_grn.bill_date,
+                                    supplier_name=updated_grn.supplier.company_name,
+                                    updated_at=timezone.now()
+                                )
+
+                                ItemInstance.objects.filter(
+                                    purchase_reference=updated_grn.grn_number,
+                                    product=p,
+                                    branch=updated_grn.branch,
+                                    status='IN_STOCK'
+                                ).update(
+                                    landed_cost=itm.unit_landed_cost,
+                                    purchase_date=updated_grn.bill_date,
+                                    supplier_name=updated_grn.supplier.company_name,
+                                    updated_at=timezone.now()
+                                )
+
+                        # 3B. Reconcile SupplierUdhaariLedger (Non-Destructive: Zero Row Deletion!)
+                        new_paid_amount = (updated_grn.paid_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+                        new_net_total = (updated_grn.net_total_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+                        new_due = (updated_grn.due_amount or Decimal('0.00')).quantize(Decimal('0.01'))
+
+                        bill_ledger_qs = SupplierUdhaariLedger.objects.filter(
+                            transaction_type='PURCHASE_BILL',
+                            reference_number=updated_grn.grn_number
+                        ).order_by('id')
+
+                        if bill_ledger_qs.exists():
+                            bill_entry = bill_ledger_qs.first()
+                            bill_entry.supplier = updated_grn.supplier
+                            bill_entry.amount = new_net_total
+                            bill_entry.entry_date = updated_grn.bill_date
+                            bill_entry.entry_date_bs = updated_grn.bill_date_bs
+                            bill_entry.resulting_balance = (bill_entry.previous_balance or Decimal('0.00')) + new_net_total
+                            bill_entry.remarks = (
+                                f"Inward Consignment ({updated_grn.bill_date_bs or updated_grn.bill_date}). "
+                                f"Bill No: {updated_grn.supplier_bill_no} "
+                                f"(Gross: Rs. {updated_grn.gross_amount:,.2f}, Taxable: Rs. {updated_grn.taxable_amount:,.2f}, "
+                                f"VAT: Rs. {updated_grn.vat_amount:,.2f}, Total: Rs. {new_net_total:,.2f})"
+                            )
+                            bill_entry.save(update_fields=[
+                                'supplier', 'amount', 'entry_date', 'entry_date_bs',
+                                'resulting_balance', 'remarks', 'updated_at'
+                            ])
+                        else:
+                            prev_b = updated_grn.supplier.current_balance or Decimal('0.00')
+                            SupplierUdhaariLedger.objects.create(
+                                supplier=updated_grn.supplier,
+                                branch=updated_grn.branch,
+                                transaction_type='PURCHASE_BILL',
+                                amount=new_net_total,
+                                previous_balance=prev_b,
+                                resulting_balance=prev_b + new_net_total,
+                                payment_mode='OTHER',
+                                reference_number=updated_grn.grn_number,
+                                entry_date=updated_grn.bill_date,
+                                entry_date_bs=updated_grn.bill_date_bs,
+                                recorded_by=request.user,
+                                remarks=f"Inward Consignment ({updated_grn.bill_date_bs or updated_grn.bill_date}). Bill No: {updated_grn.supplier_bill_no}"
+                            )
+
+                        pmt_ledger_qs = SupplierUdhaariLedger.objects.filter(
+                            transaction_type='PAYMENT',
+                            reference_number=f"PMT-{updated_grn.grn_number}"
+                        ).order_by('id')
+
+                        resolved_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                        cheque_note = f" | Cheque No: {cheque_no}" if (pay_by_cheque and cheque_no) else ""
+
+                        if new_paid_amount > Decimal('0.00'):
+                            if pmt_ledger_qs.exists():
+                                pmt_entry = pmt_ledger_qs.first()
+                                if not pay_by_cheque and pmt_entry.payment_mode:
+                                    resolved_mode = pmt_entry.payment_mode
+                                pmt_entry.supplier = updated_grn.supplier
+                                pmt_entry.amount = new_paid_amount
+                                pmt_entry.entry_date = updated_grn.bill_date
+                                pmt_entry.entry_date_bs = updated_grn.bill_date_bs
+                                pmt_entry.payment_mode = resolved_mode
+                                if pay_by_cheque:
+                                    pmt_entry.cheque_date = parsed_cheque_date
+                                    pmt_entry.cheque_cleared = False
+                                pmt_entry.remarks = (
+                                    f"Spot payment on GRN {updated_grn.grn_number} "
+                                    f"(Bill: {updated_grn.supplier_bill_no}) via {resolved_mode}{cheque_note}."
+                                )
+                                pmt_entry.save(update_fields=[
+                                    'supplier', 'amount', 'entry_date', 'entry_date_bs',
+                                    'payment_mode', 'cheque_date', 'cheque_cleared', 'remarks', 'updated_at'
+                                ])
+                            else:
+                                SupplierUdhaariLedger.objects.create(
+                                    supplier=updated_grn.supplier,
+                                    branch=updated_grn.branch,
+                                    transaction_type='PAYMENT',
+                                    amount=new_paid_amount,
+                                    previous_balance=new_net_total,
+                                    resulting_balance=new_due,
+                                    payment_mode=resolved_mode,
+                                    reference_number=f"PMT-{updated_grn.grn_number}",
+                                    entry_date=updated_grn.bill_date,
+                                    entry_date_bs=updated_grn.bill_date_bs,
+                                    cheque_date=parsed_cheque_date if pay_by_cheque else None,
+                                    cheque_cleared=False if pay_by_cheque else True,
+                                    recorded_by=request.user,
+                                    remarks=(
+                                        f"Spot payment on GRN {updated_grn.grn_number} "
+                                        f"(Bill: {updated_grn.supplier_bill_no}) via {resolved_mode}{cheque_note}."
+                                    )
+                                )
+                        elif pmt_ledger_qs.exists():
+                            # Spot payment reset to 0.00 -> preserve audit row without deleting it
+                            for pmt_entry in pmt_ledger_qs:
+                                pmt_entry.supplier = updated_grn.supplier
+                                pmt_entry.amount = Decimal('0.00')
+                                pmt_entry.entry_date = updated_grn.bill_date
+                                pmt_entry.entry_date_bs = updated_grn.bill_date_bs
+                                pmt_entry.remarks = (
+                                    f"[SPOT PAYMENT RESET TO 0.00 ON GRN EDIT] {updated_grn.grn_number} "
+                                    f"(Bill: {updated_grn.supplier_bill_no})."
+                                )
+                                pmt_entry.save(update_fields=[
+                                    'supplier', 'amount', 'entry_date', 'entry_date_bs', 'remarks', 'updated_at'
+                                ])
+
+                        if updated_grn.supplier:
+                            updated_grn.supplier.recalculate_balance_from_ledger(save=True)
+                        if old_supplier_id and old_supplier_id != updated_grn.supplier_id:
+                            old_sup = Supplier.objects.filter(pk=old_supplier_id).first()
+                            if old_sup:
+                                old_sup.recalculate_balance_from_ledger(save=True)
+
+                        # 3C. Re-Sync Accounting JournalEntry (Non-Destructive Audit Trail!)
+                        from apps.accounting.models import JournalEntry, Account
+                        from apps.accounting.services.auto_posting import AutoPostingService
+
+                        financials_changed = (
+                            old_supplier_id != updated_grn.supplier_id or
+                            old_paid_amount != new_paid_amount or
+                            old_net_total != new_net_total or
+                            old_vat_amount != (updated_grn.vat_amount or Decimal('0.00')).quantize(Decimal('0.01')) or
+                            old_landed_cost != (updated_grn.total_landed_cost or Decimal('0.00')).quantize(Decimal('0.01')) or
+                            (pay_by_cheque and new_paid_amount > Decimal('0.00'))
+                        )
+
+                        existing_jes = JournalEntry.objects.filter(
+                            Q(source_module__in=['PURCHASE', 'PURCHASE_GRN'], source_id=str(updated_grn.id), status='POSTED') |
+                            Q(voucher_type='PURCHASE', reference_document=updated_grn.grn_number, status='POSTED')
+                        )
+
+                        if financials_changed:
+                            # Mark prior POSTED GRN voucher(s) CANCELLED after unwinding their Account.current_balance
+                            for orig_je in existing_jes:
+                                for j_item in orig_je.items.select_related('account', 'account__group'):
+                                    locked_acc = Account.objects.select_for_update().get(pk=j_item.account_id)
+                                    is_debit = getattr(locked_acc, 'is_debit_nature', None)
+                                    if is_debit is None:
+                                        is_debit = (getattr(locked_acc.group, 'nature', 'DEBIT') == 'DEBIT')
+                                    cur_b = locked_acc.current_balance or Decimal('0.00')
+                                    dr = j_item.debit_amount or Decimal('0.00')
+                                    cr = j_item.credit_amount or Decimal('0.00')
+                                    if is_debit:
+                                        locked_acc.current_balance = cur_b - dr + cr
+                                    else:
+                                        locked_acc.current_balance = cur_b - cr + dr
+                                    locked_acc.save(update_fields=['current_balance', 'updated_at'])
+
+                                orig_je.status = 'CANCELLED'
+                                orig_je.narration = f"[SUPERSEDED ON GRN EDIT {timezone.now().strftime('%Y-%m-%d %H:%M')}] {orig_je.narration}"
+                                orig_je.save(update_fields=['status', 'narration', 'updated_at'])
+
+                            # Repost accurate balanced voucher with current amounts & payment mode
+                            if new_paid_amount > Decimal('0.00'):
+                                updated_grn.payment_mode = 'CHEQUE' if pay_by_cheque else 'CASH'
+                                updated_grn.cheque_no = cheque_no
+                                updated_grn.cheque_date = parsed_cheque_date
+
+                            AutoPostingService.post_grn_receipt(grn=updated_grn, user=request.user)
+
+                        elif date_changed:
+                            existing_jes.update(
                                 entry_date=updated_grn.bill_date,
                                 entry_date_bs=updated_grn.bill_date_bs,
                                 fiscal_year=updated_grn.fiscal_year,
                                 updated_at=timezone.now()
                             )
-
-                            # 2. Update linked SupplierUdhaariLedger entries
-                            SupplierUdhaariLedger.objects.filter(
-                                supplier=updated_grn.supplier,
-                                reference_number=updated_grn.grn_number
-                            ).update(
-                                entry_date=updated_grn.bill_date,
-                                entry_date_bs=updated_grn.bill_date_bs,
-                                updated_at=timezone.now()
-                            )
-                            SupplierUdhaariLedger.objects.filter(
-                                supplier=updated_grn.supplier,
-                                reference_number=f"PMT-{updated_grn.grn_number}"
-                            ).update(
-                                entry_date=updated_grn.bill_date,
-                                entry_date_bs=updated_grn.bill_date_bs,
-                                updated_at=timezone.now()
-                            )
-
-                            # 3. Update ProductBatch and ItemInstance purchase dates
-                            ProductBatch.objects.filter(
-                                grn_reference=updated_grn.grn_number,
-                                branch=updated_grn.branch
-                            ).update(
-                                purchase_date=updated_grn.bill_date,
-                                updated_at=timezone.now()
-                            )
-
-                            ItemInstance.objects.filter(
-                                purchase_reference=updated_grn.grn_number,
-                                branch=updated_grn.branch
-                            ).update(
-                                purchase_date=updated_grn.bill_date,
-                                updated_at=timezone.now()
-                            )
-
-                            # 4. Re-reconcile supplier ledger balance
-                            if updated_grn.supplier:
-                                updated_grn.supplier.recalculate_balance_from_ledger(save=True)
 
                     AuditLog.objects.create(
                         user=request.user,
@@ -1445,6 +1949,7 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
                         action_type='UPDATE',
                         module='PurchaseGRN',
                         object_repr=updated_grn.grn_number,
+                        ip_address=request.META.get('REMOTE_ADDR'),
                         details={
                             'action': 'EDIT_GRN',
                             'bill_no': updated_grn.supplier_bill_no,
@@ -1452,36 +1957,16 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
                             'bill_date_bs': updated_grn.bill_date_bs or '',
                             'fiscal_year': updated_grn.fiscal_year or '',
                             'net_amount': str(updated_grn.net_total_amount),
+                            'paid_amount': str(updated_grn.paid_amount),
+                            'payment_mode': 'CHEQUE' if (pay_by_cheque and (updated_grn.paid_amount or 0) > 0) else 'CASH',
                             'status': updated_grn.status
                         }
                     )
 
                 success_msg = f"GRN {updated_grn.grn_number} updated successfully!"
 
-                # Surface soft warning message if any mobile item has pending/unassigned IMEIs
-                warning_msgs = getattr(formset, 'imei_warning_messages', []) or []
-                if not warning_msgs and hasattr(updated_grn, 'imei_warning_messages'):
-                    warning_msgs = updated_grn.imei_warning_messages
-
-                if not warning_msgs:
-                    for itm in updated_grn.items.select_related('product').all():
-                        p = itm.product
-                        if p and (p.requires_imei_tracking or p.requires_serial_tracking):
-                            base_qty = int(itm.base_unit_quantity or itm.purchased_quantity or 0)
-                            existing_instances_count = ItemInstance.objects.filter(
-                                purchase_reference=updated_grn.grn_number,
-                                product=p
-                            ).count()
-                            if existing_instances_count < base_qty:
-                                pending = base_qty - existing_instances_count
-                                warning_msgs.append(
-                                    f"'{p.name}' still has {pending} unassigned IMEI(s) (purchased: {base_qty}, linked: {existing_instances_count})."
-                                )
-
-                if warning_msgs:
-                    detailed_warning = " | ".join(warning_msgs)
-                    success_msg += f" (Note: {detailed_warning} You can link them anytime via 'Scan / Enter IMEIs'.)"
-                    messages.warning(request, f"Notice: {detailed_warning} You can link physical IMEIs anytime from the 'Scan / Enter IMEIs' action button.")
+                # Non-blocking mobile-only IMEI pending notification + AuditLog
+                warning_msgs = _check_and_notify_missing_mobile_imeis(request, updated_grn, trigger_action='EDIT')
 
                 if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.content_type == 'application/json':
                     return JsonResponse({
@@ -1534,6 +2019,7 @@ class GRNUpdateView(PurchaseModuleAccessMixin, View):
             'is_edit': True,
         }
         return render(request, self.template_name, context)
+
 
 # ==============================================================================
 # DEDICATED PHYSICAL IMEI SCANNER CONTROLLER (AUTO-ENABLES SERIALIZATION ON DEMAND)
@@ -1714,6 +2200,7 @@ class GRNManageIMEIsView(PurchaseModuleAccessMixin, View):
             logger.error(f"[GRN Manage IMEIs Error] GRN {grn.grn_number}: {err}", exc_info=True)
             messages.error(request, f"Error saving IMEIs: {err}")
             return redirect('purchases:grn_manage_imeis', pk=grn.pk)
+
 
 # ==============================================================================
 # DEDICATED PURCHASE BILL (GRN) CANCELLATION CONTROLLER (AUDIT COMPLIANT)
@@ -1964,9 +2451,11 @@ def cancel_grn_view(request, pk):
         messages.error(request, err_msg)
         return redirect('purchases:grn_detail', pk=grn.pk)
 
+
 class GRNCancelView(PurchaseModuleAccessMixin, View):
     def post(self, request, pk, *args, **kwargs):
         return cancel_grn_view(request, pk)
+
 
 # ==============================================================================
 # COMMERCIAL PURCHASE RETURN & DEBIT NOTE VIEWS
@@ -2070,6 +2559,7 @@ class PurchaseReturnListView(PurchaseModuleAccessMixin, ListView):
             'filters': self.request.GET,
         })
         return context
+
 
 class PurchaseReturnCreateView(PurchaseModuleAccessMixin, View):
     template_name = 'purchases/purchase_return_form.html'
@@ -2180,6 +2670,7 @@ class PurchaseReturnCreateView(PurchaseModuleAccessMixin, View):
             'branch': branch,
             'products': products
         })
+
 
 class PurchaseReturnDetailView(PurchaseModuleAccessMixin, DetailView):
     model = PurchaseReturn

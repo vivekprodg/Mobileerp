@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mobile-shop-erp-v3.5.1';
+const CACHE_NAME = 'mobile-shop-erp-v3.6.0';
 
 const STATIC_ASSETS = [
     '/offline/',

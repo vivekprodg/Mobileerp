@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.generic import TemplateView, View, FormView
@@ -17,6 +18,31 @@ from apps.products.models import BarcodeLabelTemplate, ProductPriceTier
 from apps.products.forms import ProductQuickCreateForm, BarcodePrintBatchForm, ProductPriceTierForm
 from apps.products.services import ProductCatalogService
 from apps.core.models import AuditLog
+
+
+def _resolve_or_create_category(cat_name: str) -> ProductCategory:
+    """
+    Case-insensitively resolves an existing ProductCategory or creates one
+    with a guaranteed-unique short code.
+    """
+    existing = ProductCategory.objects.filter(name__iexact=cat_name).first()
+    if existing:
+        return existing
+
+    alpha_only = re.sub(r'[^A-Z0-9]', '', cat_name.upper())
+    base_code = (alpha_only[:4] if alpha_only else 'CAT')
+    code_candidate = base_code
+    suffix = 1
+    while ProductCategory.objects.filter(code__iexact=code_candidate).exists():
+        code_candidate = f"{base_code[:3]}{suffix}"
+        suffix += 1
+
+    return ProductCategory.objects.create(
+        name=cat_name,
+        code=code_candidate,
+        is_active=True
+    )
+
 
 class ProductBarcodePrintView(LoginRequiredMixin, FormView):
     """
@@ -44,11 +70,16 @@ class ProductBarcodePrintView(LoginRequiredMixin, FormView):
             'quantity': quantity
         })
 
+
 class ProductQuickCreateModalView(LoginRequiredMixin, UserPassesTestMixin, View):
     """
-    AJAX endpoint for instant product addition at the POS counter and catalog modals.
+    AJAX endpoint for instant product addition at the POS counter, GRN screen, and catalog modals.
     - Barcode is completely optional and never auto-generated if blank.
     - Subcategory is explicitly saved and returned in the JSON confirmation payload.
+    - Safe Fallbacks for Fast Bill Entry:
+      * If `selling_price` is omitted/blank, safely defaults to `purchase_price` (or 0.00).
+      * If `category` is omitted/blank, resolves `new_category_name` if provided, or defaults
+        to 'Smartphones' (when IMEI tracking is checked) or 'Mobile Accessories' (when unchecked).
     - Synchronized Multi-Component Warranty Engine:
       * When registered as a serialized phone (or with warranty > 0), the product's overall
         warranty_months field is explicitly synchronized to the Handset Body rule (default 12M).
@@ -60,18 +91,27 @@ class ProductQuickCreateModalView(LoginRequiredMixin, UserPassesTestMixin, View)
         return self.request.user.is_superuser or getattr(self.request.user, 'role', '') in ['OWNER', 'MANAGER', 'STAFF']
 
     def post(self, request, *args, **kwargs):
-        form = ProductQuickCreateForm(request.POST)
+        post_data = request.POST.copy()
 
-        # Allow dynamic category creation if a new name was passed
-        cat_name = request.POST.get('new_category_name', '').strip()
-        if cat_name and not request.POST.get('category'):
-            cat, _ = ProductCategory.objects.get_or_create(
-                name=cat_name,
-                defaults={'code': cat_name[:4].upper(), 'is_active': True}
-            )
-            post_data = request.POST.copy()
-            post_data['category'] = cat.id
-            form = ProductQuickCreateForm(post_data)
+        # Safe fallback for selling_price -> default to purchase_price if omitted/blank
+        raw_sell = str(post_data.get('selling_price', '')).strip()
+        if not raw_sell:
+            raw_cost = str(post_data.get('purchase_price', '')).strip()
+            post_data['selling_price'] = raw_cost if raw_cost else '0.00'
+
+        # Safe fallback for category -> new_category_name -> Smartphones / Mobile Accessories
+        raw_cat = str(post_data.get('category', '')).strip()
+        cat_name = str(post_data.get('new_category_name', '')).strip()
+        if not raw_cat:
+            if cat_name:
+                cat = _resolve_or_create_category(cat_name)
+            else:
+                is_phone_flag = str(post_data.get('requires_imei_tracking', '')).strip().lower() in ('true', '1', 'on', 'yes')
+                default_cat_name = 'Smartphones' if is_phone_flag else 'Mobile Accessories'
+                cat = _resolve_or_create_category(default_cat_name)
+            post_data['category'] = str(cat.id)
+
+        form = ProductQuickCreateForm(post_data)
 
         if form.is_valid():
             try:
@@ -88,6 +128,12 @@ class ProductQuickCreateModalView(LoginRequiredMixin, UserPassesTestMixin, View)
                         product.barcode = str(raw_barcode).strip()
                     else:
                         product.barcode = None
+
+                    # Ensure selling_price defaults safely to purchase_price if unset
+                    if product.purchase_price is None:
+                        product.purchase_price = Decimal('0.00')
+                    if product.selling_price is None:
+                        product.selling_price = product.purchase_price
 
                     # -----------------------------------------------------------------
                     # AUTHORITATIVE WARRANTY RESOLUTION & SYNCHRONIZATION
@@ -271,6 +317,7 @@ class ProductQuickCreateModalView(LoginRequiredMixin, UserPassesTestMixin, View)
 
         return JsonResponse({'status': 'error', 'errors': form.errors}, status=400)
 
+
 class ProductPriceTierManagerView(LoginRequiredMixin, UserPassesTestMixin, View):
     """Manages volume-based wholesale and VIP price tiers."""
 
@@ -288,6 +335,7 @@ class ProductPriceTierManagerView(LoginRequiredMixin, UserPassesTestMixin, View)
         else:
             messages.error(request, "Failed to save price tier. Please verify input values.")
         return redirect(reverse('inventory:product_detail', kwargs={'pk': product.id}))
+
 
 class ProductUnitConversionManagerView(LoginRequiredMixin, UserPassesTestMixin, View):
     """Manages packaging unit conversions (e.g. 1 Box = 50 Pieces)."""
